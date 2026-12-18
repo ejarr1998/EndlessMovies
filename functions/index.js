@@ -205,14 +205,16 @@ exports.starter = onCall({ secrets: [TMDB_KEY] }, async (req) => {
   const t = tmdb();
   const [top, pop] = await Promise.all([
     t.get('/movie/top_rated', { page }),
-    t.get('/discover/movie', { page, sort_by: 'popularity.desc', 'vote_count.gte': 4000, 'primary_release_date.gte': '1985-01-01', with_original_language: 'en' }),
+    t.get('/discover/movie', { page, sort_by: 'vote_count.desc', 'vote_count.gte': 3000, 'primary_release_date.gte': '1985-01-01', with_original_language: 'en' }),
   ]);
+  const cutoff = new Date(Date.now() - 120 * 24 * 3600 * 1000).toISOString().slice(0, 10);
   const seen = new Set();
   const merged = [];
   const a = pop.results || [], b = top.results || [];
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
     for (const m of [a[i], b[i]]) {
-      if (m && m.poster_path && !seen.has(m.id)) { seen.add(m.id); merged.push(slim(m)); }
+      // Only established movies people have actually seen: released a while ago, plenty of votes.
+      if (m && m.poster_path && !seen.has(m.id) && m.release_date && m.release_date <= cutoff && (m.vote_count || 0) >= 1500) { seen.add(m.id); merged.push(slim(m)); }
     }
   }
   return { results: merged };
