@@ -226,7 +226,9 @@ exports.providers = onCall({ secrets: [TMDB_KEY] }, async (req) => {
   const res = await tmdb().get('/watch/providers/movie', { watch_region: region });
   const list = (res.results || [])
     .sort((x, y) => ((x.display_priorities || {})[region] ?? x.display_priority) - ((y.display_priorities || {})[region] ?? y.display_priority))
-    .slice(0, 36)
+    // Keep subscription services; drop rental stores, add-on channels and aggregator listings.
+    .filter((p) => !/store|channel|justwatch|amazon video|with ads|roku premium|google play|youtube$|fandango|vudu|microsoft/i.test(p.provider_name))
+    .slice(0, 30)
     .map((p) => ({ id: p.provider_id, name: p.provider_name, logo: p.logo_path ? `https://image.tmdb.org/t/p/w92${p.logo_path}` : null }));
   return { providers: list };
 });
@@ -294,8 +296,11 @@ exports.recommend = onCall(withSecrets(), async (req) => {
   });
 
   const svc = new Set(myServices.map(Number));
+  // A movie on "HBO Max Amazon Channel" still counts for someone who has HBO Max.
+  const svcNames = ((userSnap.exists && userSnap.get('serviceNames')) || []).map((n) => n.toLowerCase());
+  const mine = (p) => svc.has(p.id) || svcNames.some((n) => p.name.toLowerCase().startsWith(n));
   results = results.map((r) => {
-    const onMine = [...r.movie.providers.stream, ...r.movie.providers.free].filter((p) => svc.has(p.id));
+    const onMine = [...r.movie.providers.stream, ...r.movie.providers.free].filter(mine);
     return { ...r, onYourServices: onMine };
   });
   if (useServices) {
