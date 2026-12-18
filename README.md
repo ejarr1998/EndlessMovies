@@ -31,7 +31,7 @@ Tabs: **Taste** (picker + fingerprint), **Discover**, **Tonight** (mood, runtime
 2. **Service account** for GitHub Actions: Google Cloud console > IAM > Service accounts > create one, grant it **Owner** on the project (simplest; a tighter set is Firebase Admin, Cloud Functions Admin, Cloud Run Admin, Service Account User, Secret Manager Admin, Artifact Registry Administrator, Service Usage Admin), then create a JSON key.
 3. **GitHub repo > Settings > Secrets and variables > Actions**
    - Secrets: `FIREBASE_SERVICE_ACCOUNT` (the whole JSON key), `TMDB_KEY` (TMDB API Read Access Token or v3 key), `ANTHROPIC_API_KEY`.
-   - Variables: `FIREBASE_PROJECT_ID`.
+   - Variable (optional): `FIREBASE_PROJECT_ID` (defaults to `endlessmovies`).
 4. Push to `main` (or run the workflow by hand). The workflow copies the API keys into Secret Manager and deploys.
 
 ## Local development

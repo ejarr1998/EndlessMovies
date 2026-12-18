@@ -33,9 +33,8 @@ jobs:
   deploy:
     needs: check
     runs-on: ubuntu-latest
-    if: ${{ vars.FIREBASE_PROJECT_ID != '' }}
     env:
-      PROJECT: ${{ vars.FIREBASE_PROJECT_ID }}
+      PROJECT: ${{ vars.FIREBASE_PROJECT_ID || 'endlessmovies' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
