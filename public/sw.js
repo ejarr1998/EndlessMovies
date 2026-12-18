@@ -1,6 +1,6 @@
 // Kindred service worker: offline app shell, network-first for app code,
 // cache-first for posters. API calls (Firestore, Functions) are never cached here.
-const VERSION = 'kindred-v1';
+const VERSION = 'kindred-v2';
 const SHELL = ['/', '/index.html', '/styles.css', '/js/app.js', '/js/firebase.js', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {

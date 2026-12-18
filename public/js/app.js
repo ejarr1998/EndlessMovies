@@ -118,7 +118,12 @@ async function rebuildFingerprint(person, quiet = false) {
   state.building.add(person.id);
   render();
   try {
-    await call('fingerprint', { personId: person.id });
+    const { fingerprint } = await call('fingerprint', { personId: person.id });
+    // The function result lands before the Firestore listener catches up; apply it now so
+    // nothing sees a missing fingerprint and starts a second build.
+    const live = personById(person.id) || person;
+    live.fingerprint = fingerprint;
+    live.fingerprintHash = live.favorites.map((f) => f.id).sort((a, b) => a - b).join(',');
     for (const k of Object.keys(state.recs)) if (k.includes(person.id)) delete state.recs[k];
     if (!quiet) toast('Fingerprint updated');
     else toast(`${person.name}'s fingerprint just got sharper`);

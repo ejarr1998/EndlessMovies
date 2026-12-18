@@ -89,15 +89,33 @@ async function getDetail(id, region = 'US') {
 /** Trait analysis, computed once per movie and shared by every user. */
 async function getAnalysis(uid, id) {
   const ref = db.doc(`movies/${id}`);
-  const snap = await ref.get();
-  if (snap.exists && snap.get('analysis') && snap.get('analysisVersion') === ANALYSIS_VERSION) {
-    return { detail: await getDetail(id), analysis: snap.get('analysis') };
+  const fresh = (snap) => snap.exists && snap.get('analysis') && snap.get('analysisVersion') === ANALYSIS_VERSION;
+
+  // Claim the analysis, or wait for whoever already claimed it, so a movie is never analyzed twice.
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const claimed = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (fresh(snap)) return 'done';
+      const lock = snap.exists ? snap.get('analyzingAt') || 0 : 0;
+      if (Date.now() - lock < 150000) return 'busy';
+      tx.set(ref, { analyzingAt: Date.now() }, { merge: true });
+      return 'mine';
+    });
+    if (claimed === 'done') return { detail: await getDetail(id), analysis: (await ref.get()).get('analysis') };
+    if (claimed === 'mine') break;
+    await new Promise((r) => setTimeout(r, 2500));
   }
-  const d = await getDetail(id);
-  const { system, user } = P.analysisPrompt(d);
-  const analysis = await claude(uid, { system, user, schema: P.ANALYSIS_SCHEMA, effort: 'medium' });
-  await ref.set({ analysis, analysisVersion: ANALYSIS_VERSION, analyzedAt: Date.now(), model: MODEL }, { merge: true });
-  return { detail: d, analysis };
+
+  try {
+    const d = await getDetail(id);
+    const { system, user } = P.analysisPrompt(d);
+    const analysis = await claude(uid, { system, user, schema: P.ANALYSIS_SCHEMA, effort: 'medium' });
+    await ref.set({ analysis, analysisVersion: ANALYSIS_VERSION, analyzedAt: Date.now(), analyzingAt: 0, model: MODEL }, { merge: true });
+    return { detail: d, analysis };
+  } catch (err) {
+    await ref.set({ analyzingAt: 0 }, { merge: true });
+    throw err;
+  }
 }
 
 const favoritesHash = (favorites) => favorites.map((f) => f.id).sort((a, b) => a - b).join(',');
@@ -149,14 +167,18 @@ async function ensureFingerprint(uid, person) {
   return d;
 }
 
+const normTitle = (t) => String(t || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/^the\s+/, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
+/** Find the TMDB movie Claude meant. Titles must match; the year may be off by one. */
 async function verifyPick(pick, region) {
   const t = tmdb();
-  let res = await t.get('/search/movie', { query: pick.title, primary_release_year: pick.year, include_adult: false });
-  let hit = (res.results || [])[0];
-  if (!hit) {
-    res = await t.get('/search/movie', { query: pick.title, include_adult: false });
-    hit = (res.results || []).find((m) => Math.abs(Number(String(m.release_date).slice(0, 4)) - pick.year) <= 1);
-  }
+  const want = normTitle(pick.title);
+  const yearOk = (m) => Math.abs(Number(String(m.release_date || '').slice(0, 4)) - pick.year) <= 1;
+  const titleOk = (m) => normTitle(m.title) === want || normTitle(m.original_title) === want;
+  const res = await t.get('/search/movie', { query: pick.title, include_adult: false });
+  const results = res.results || [];
+  const hit = results.find((m) => titleOk(m) && yearOk(m))
+    || results.find((m) => yearOk(m) && (normTitle(m.title).startsWith(want) || want.startsWith(normTitle(m.title))) && (m.vote_count || 0) > 50);
   if (!hit) return null;
   return getDetail(hit.id, region);
 }
@@ -183,7 +205,7 @@ exports.starter = onCall({ secrets: [TMDB_KEY] }, async (req) => {
   const t = tmdb();
   const [top, pop] = await Promise.all([
     t.get('/movie/top_rated', { page }),
-    t.get('/discover/movie', { page, sort_by: 'vote_count.desc', 'primary_release_date.gte': '1995-01-01' }),
+    t.get('/discover/movie', { page, sort_by: 'popularity.desc', 'vote_count.gte': 4000, 'primary_release_date.gte': '1985-01-01', with_original_language: 'en' }),
   ]);
   const seen = new Set();
   const merged = [];
