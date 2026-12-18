@@ -67,4 +67,8 @@ jobs:
           sync ANTHROPIC_API_KEY "$ANTHROPIC_API_KEY"
 
       - name: Deploy hosting, functions and Firestore rules
-        run: firebase deploy --only hosting,functions,firestore --project "$PROJECT" --non-interactive --force
+        # A brand-new project can fail its first functions deploy while Google finishes
+        # setting up service agents for the APIs it just enabled, so retry once after a pause.
+        run: |
+          firebase deploy --only hosting,functions,firestore --project "$PROJECT" --non-interactive --force \
+            || { echo "Deploy failed, retrying in 90s"; sleep 90; firebase deploy --only hosting,functions,firestore --project "$PROJECT" --non-interactive --force; }
