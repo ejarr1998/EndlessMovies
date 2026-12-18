@@ -1,0 +1,22 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Each account owns its settings and its people (profiles, favorites, fingerprints, feedback).
+    match /users/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      // usage counters are written only by Cloud Functions
+      allow create: if request.auth != null && request.auth.uid == uid
+        && !('usage' in request.resource.data);
+      allow update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.get('usage', null) == resource.data.get('usage', null);
+      match /people/{personId} {
+        allow read, write: if request.auth != null && request.auth.uid == uid;
+      }
+    }
+    // Shared cache of TMDB details and Claude trait analyses: read-only for clients.
+    match /movies/{movieId} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+  }
+}

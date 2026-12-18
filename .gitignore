@@ -1,0 +1,7 @@
+node_modules/
+.firebase/
+*.log
+.env
+.runtimeconfig.json
+service-account*.json
+functions/.secret.local

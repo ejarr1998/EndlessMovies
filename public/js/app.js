@@ -1,0 +1,688 @@
+// Kindred client. Vanilla ES modules, no build step.
+import { auth, db, F, ready, call, linkGoogle, signOut } from './firebase.js';
+
+// ---------- tiny helpers ----------
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+const uidRef = () => F.doc(db, 'users', auth.currentUser.uid);
+const peopleCol = () => F.collection(db, 'users', auth.currentUser.uid, 'people');
+const personRef = (id) => F.doc(db, 'users', auth.currentUser.uid, 'people', id);
+
+const MIN_FAVS = 5;
+const MAX_FAVS = 20;
+const PERSON_COLORS = ['#ff7a59', '#6fd3c9', '#c9a2ff', '#f5b841'];
+const CAT = {
+  structure: { name: 'Structure', color: '#f5b841' },
+  pacing: { name: 'Pacing', color: '#ff7a59' },
+  tone: { name: 'Tone', color: '#c9a2ff' },
+  dialogue: { name: 'Dialogue', color: '#6fd3c9' },
+  visual: { name: 'Directing', color: '#8fb8ff' },
+  performance: { name: 'Performance', color: '#ffa8c5' },
+  emotional: { name: 'Feeling', color: '#ffd28a' },
+  stakes: { name: 'Stakes', color: '#ff9e8a' },
+  lens: { name: 'Lens', color: '#a8e6a1' },
+};
+const MOODS = [
+  ['tense', 'Edge of my seat'], ['smart', 'Smart & talky'], ['funny', 'Easy & funny'],
+  ['heart', 'Make me feel'], ['mind', 'Mind-bending'], ['dark', 'Dark & gritty'], ['cozy', 'Cozy'],
+];
+const RUNTIMES = [[100, 'Under 100 min'], [120, 'Under 2 hrs'], [0, 'Any length']];
+
+const state = {
+  settings: {},
+  people: [],
+  activeId: localStorage.getItem('kindred.active') || null,
+  tab: 'taste',
+  recs: {}, // key -> { picks, loading, error }
+  tonight: { mood: null, maxRuntime: 120, who: [], useServices: true },
+  together: [],
+  pickerOpen: false,
+  building: new Set(), // person ids whose fingerprint is being rebuilt
+};
+
+const active = () => state.people.find((p) => p.id === state.activeId) || state.people[0] || null;
+const personById = (id) => state.people.find((p) => p.id === id);
+
+// ---------- toast + sheet ----------
+function toast(msg, ms = 2600) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => el.classList.remove('show'), ms);
+}
+
+function openSheet(html, onMount) {
+  const sheet = $('#sheet');
+  $('#sheet-body').innerHTML = html;
+  sheet.hidden = false;
+  requestAnimationFrame(() => sheet.classList.add('open'));
+  onMount && onMount($('#sheet-body'));
+}
+function closeSheet() {
+  const sheet = $('#sheet');
+  sheet.classList.remove('open');
+  setTimeout(() => { sheet.hidden = true; $('#sheet-body').innerHTML = ''; }, 220);
+}
+$('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet' || e.target.closest('[data-close]')) closeSheet(); });
+
+function friendlyError(e) {
+  const msg = e?.message || String(e);
+  if (/unauthenticated/i.test(msg)) return 'Signing you in, try again in a second.';
+  if (/resource-exhausted|Daily limit/i.test(msg)) return 'Daily limit reached. Try again tomorrow.';
+  return msg.replace(/^FirebaseError:\s*/, '');
+}
+
+// ---------- data ----------
+async function addPerson(name) {
+  const color = PERSON_COLORS[state.people.length % PERSON_COLORS.length];
+  const ref = await F.addDoc(peopleCol(), { name: name.trim().slice(0, 30), color, favorites: [], feedback: {}, removedTraits: [], createdAt: Date.now() });
+  setActive(ref.id);
+  return ref.id;
+}
+
+function setActive(id) {
+  state.activeId = id;
+  localStorage.setItem('kindred.active', id);
+  render();
+}
+
+async function toggleFavorite(person, movie) {
+  const has = person.favorites.some((f) => f.id === movie.id);
+  let favorites;
+  if (has) favorites = person.favorites.filter((f) => f.id !== movie.id);
+  else {
+    if (person.favorites.length >= MAX_FAVS) { toast(`Up to ${MAX_FAVS} favorites. Remove one first.`); return; }
+    favorites = [...person.favorites, { id: movie.id, title: movie.title, year: movie.year, poster: movie.poster, note: '' }];
+    // Warm the shared analysis cache while the user keeps picking, so the fingerprint is fast.
+    call('analyze', { id: movie.id }).catch(() => {});
+  }
+  person.favorites = favorites; // optimistic
+  render();
+  await F.updateDoc(personRef(person.id), { favorites });
+}
+
+async function setNote(person, movieId, note) {
+  const favorites = person.favorites.map((f) => (f.id === movieId ? { ...f, note: note.slice(0, 200) } : f));
+  await F.updateDoc(personRef(person.id), { favorites });
+}
+
+async function rebuildFingerprint(person, quiet = false) {
+  if (state.building.has(person.id)) return;
+  state.building.add(person.id);
+  render();
+  try {
+    await call('fingerprint', { personId: person.id });
+    for (const k of Object.keys(state.recs)) if (k.includes(person.id)) delete state.recs[k];
+    if (!quiet) toast('Fingerprint updated');
+    else toast(`${person.name}'s fingerprint just got sharper`);
+  } catch (e) {
+    toast(friendlyError(e), 4000);
+  } finally {
+    state.building.delete(person.id);
+    render();
+  }
+}
+
+async function giveFeedback(personIds, pick, v) {
+  const m = pick.movie;
+  for (const pid of personIds) {
+    const p = personById(pid);
+    if (!p) continue;
+    const cur = p.feedback?.[m.id]?.v;
+    const next = cur === v ? F.deleteField() : { v, title: m.title, year: m.year, poster: m.poster, at: Date.now() };
+    await F.updateDoc(personRef(pid), { [`feedback.${m.id}`]: next });
+  }
+  pick._fb = pick._fb === v ? 0 : v;
+  render();
+  if (v !== 0) maybeRefine(personIds);
+}
+
+// Every 3 new ratings, quietly re-fingerprint so thumbs actually reshape taste.
+function maybeRefine(personIds) {
+  for (const pid of personIds) {
+    const p = personById(pid);
+    if (!p || !p.fingerprint || state.building.has(p.id)) continue;
+    const n = Object.keys(p.feedback || {}).length + 1;
+    if (n - (p.fingerprintFeedbackCount || 0) >= 3) rebuildFingerprint(p, true);
+  }
+}
+
+async function loadRecs(key, params, more = false) {
+  const cur = state.recs[key] || { picks: [] };
+  state.recs[key] = { ...cur, loading: true, error: null };
+  render();
+  try {
+    const exclude = more ? cur.picks.map((p) => p.movie.id) : [];
+    const excludeTitles = more ? cur.picks.map((p) => `${p.movie.title} (${p.movie.year})`) : [];
+    const res = await call('recommend', { ...params, exclude, excludeTitles });
+    state.recs[key] = { picks: more ? [...cur.picks, ...res.picks] : res.picks, loading: false, people: res.people };
+  } catch (e) {
+    state.recs[key] = { ...cur, loading: false, error: friendlyError(e) };
+  }
+  render();
+}
+
+// ---------- rendering ----------
+function render() {
+  renderPeopleBar();
+  document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === state.tab));
+  const view = $('#view');
+  if (!state.people.length) { view.innerHTML = viewWelcome(); bindWelcome(view); return; }
+  const p = active();
+  if (state.tab === 'taste') { view.innerHTML = p.favorites.length < MIN_FAVS || state.pickerOpen ? viewPicker(p) : viewTaste(p); bindTaste(view, p); }
+  if (state.tab === 'discover') { view.innerHTML = viewDiscover(p); bindRecs(view); }
+  if (state.tab === 'tonight') { view.innerHTML = viewTonight(); bindTonight(view); }
+  if (state.tab === 'together') { view.innerHTML = viewTogether(); bindTogether(view); }
+}
+
+function renderPeopleBar() {
+  const bar = $('#people');
+  const p = active();
+  bar.innerHTML = state.people.map((x) => `
+    <button class="chip person ${p && x.id === p.id ? 'on' : ''}" data-person="${x.id}" style="--c:${x.color}">
+      <span class="dot"></span>${esc(x.name)}
+    </button>`).join('') + (state.people.length ? `<button class="chip ghost" data-add-person aria-label="Add a person">+</button>` : '');
+  bar.onclick = (e) => {
+    const b = e.target.closest('[data-person]');
+    if (b) { state.pickerOpen = false; setActive(b.dataset.person); }
+    if (e.target.closest('[data-add-person]')) promptAddPerson();
+  };
+}
+
+function promptAddPerson() {
+  openSheet(`
+    <h2 class="sheet-title">Who else watches?</h2>
+    <p class="muted">Add a partner, friend or roommate. Each person gets their own taste fingerprint, and Together blends them.</p>
+    <form class="row" id="add-form"><input id="add-name" placeholder="Name" maxlength="30" autocomplete="off" required><button class="btn">Add</button></form>`,
+  (root) => {
+    $('#add-name', root).focus();
+    $('#add-form', root).onsubmit = async (e) => { e.preventDefault(); closeSheet(); await addPerson($('#add-name', root).value); state.tab = 'taste'; render(); };
+  });
+}
+
+// Welcome
+function viewWelcome() {
+  return `
+  <section class="hero">
+    <div class="logo-big" aria-hidden="true"><span></span><span></span></div>
+    <h1>Movies matched on <em>why</em> you love them.</h1>
+    <p class="lede">Loved <b>Draft Day</b>? Other sites hand you more football. Kindred sees a one-day, ticking-clock, big-decision story and finds <b>Margin Call</b>, <b>Argo</b> and <b>The Social Network</b>.</p>
+    <form id="welcome-form" class="stack">
+      <label class="label" for="w-name">What should we call you?</label>
+      <input id="w-name" placeholder="Your first name" maxlength="30" autocomplete="given-name" required>
+      <button class="btn big">Start with 5 favorites</button>
+    </form>
+  </section>`;
+}
+function bindWelcome(root) {
+  $('#welcome-form', root).onsubmit = async (e) => { e.preventDefault(); await addPerson($('#w-name', root).value); };
+}
+
+// Picker: tap 5 to 20 favorites
+function viewPicker(p) {
+  const n = p.favorites.length;
+  const pct = Math.min(100, (n / MIN_FAVS) * 100);
+  return `
+  <section class="picker">
+    <header class="section-head">
+      <h1>${n < MIN_FAVS ? `${esc(p.name)}, pick movies you <em>love</em>` : 'Add more favorites'}</h1>
+      <p class="muted">Tap at least ${MIN_FAVS}, up to ${MAX_FAVS}. More picks, sharper fingerprint. Mix genres: we're looking for what they share underneath.</p>
+    </header>
+    <div class="search">
+      <input id="q" type="search" placeholder="Search any movie…" autocomplete="off" enterkeyhint="search">
+      <div id="ac" class="ac" hidden></div>
+    </div>
+    ${n ? `<div class="fav-strip">${p.favorites.map((f) => `<button class="mini" data-unfav="${f.id}" title="Remove ${esc(f.title)}">${f.poster ? `<img src="${f.poster}" alt="">` : `<span>${esc(f.title)}</span>`}<i>×</i></button>`).join('')}</div>` : ''}
+    <div id="grid" class="poster-grid"><div class="loading-row">Loading posters…</div></div>
+    <button id="more-posters" class="btn ghost wide" hidden>Show more</button>
+    <div class="cta-bar">
+      <div class="meter"><span style="width:${pct}%"></span></div>
+      <button id="build" class="btn big" ${n < MIN_FAVS ? 'disabled' : ''}>${n < MIN_FAVS ? `${n} of ${MIN_FAVS} picked` : p.fingerprint && state.pickerOpen ? 'Done, update my style' : `Find my style (${n})`}</button>
+    </div>
+  </section>`;
+}
+
+const starterCache = { page: 0, items: [] };
+async function loadStarters(grid, p, next = false) {
+  if (next || !starterCache.items.length) {
+    starterCache.page += 1;
+    const res = await call('starter', { page: starterCache.page });
+    starterCache.items.push(...res.results);
+  }
+  paintGrid(grid, p);
+}
+function paintGrid(grid, p) {
+  const favIds = new Set(p.favorites.map((f) => f.id));
+  grid.innerHTML = starterCache.items.map((m) => `
+    <button class="poster ${favIds.has(m.id) ? 'on' : ''}" data-movie='${esc(JSON.stringify(m))}'>
+      <img loading="lazy" src="${m.poster}" alt="${esc(m.title)}">
+      <span class="check" aria-hidden="true">✓</span>
+      <span class="cap">${esc(m.title)} <small>${m.year ?? ''}</small></span>
+    </button>`).join('');
+}
+
+function bindTaste(root, p) {
+  if (p.favorites.length < MIN_FAVS || state.pickerOpen) return bindPicker(root, p);
+  root.onclick = async (e) => {
+    const t = e.target;
+    if (t.closest('#add-favs')) { state.pickerOpen = true; render(); }
+    if (t.closest('#rebuild')) rebuildFingerprint(p);
+    if (t.closest('#to-discover')) { state.tab = 'discover'; render(); }
+    const fav = t.closest('[data-fav]');
+    if (fav) openMovieSheet(p, Number(fav.dataset.fav));
+    const trait = t.closest('[data-trait]');
+    if (trait) openTraitSheet(p, Number(trait.dataset.trait));
+    if (t.closest('#add-trait')) openAddTraitSheet(p);
+  };
+  if (!p.fingerprint && !state.building.has(p.id)) rebuildFingerprint(p);
+}
+
+function bindPicker(root, p) {
+  const grid = $('#grid', root);
+  if (starterCache.items.length) paintGrid(grid, p);
+  loadStarters(grid, p).then(() => { $('#more-posters', root).hidden = false; }).catch((e) => { grid.innerHTML = `<p class="error">${esc(friendlyError(e))}</p>`; });
+
+  root.onclick = async (e) => {
+    const card = e.target.closest('[data-movie]');
+    if (card) {
+      const m = JSON.parse(card.dataset.movie);
+      card.classList.toggle('on');
+      await toggleFavorite(p, m);
+    }
+    const un = e.target.closest('[data-unfav]');
+    if (un) await toggleFavorite(p, { id: Number(un.dataset.unfav) });
+    if (e.target.closest('#more-posters')) loadStarters(grid, p, true);
+    if (e.target.closest('#build')) {
+      state.pickerOpen = false;
+      const stale = !p.fingerprint || p.fingerprintHash !== p.favorites.map((f) => f.id).sort((a, b) => a - b).join(',');
+      render();
+      if (stale) rebuildFingerprint(p);
+    }
+  };
+
+  const q = $('#q', root), ac = $('#ac', root);
+  const search = debounce(async () => {
+    const term = q.value.trim();
+    if (term.length < 2) { ac.hidden = true; return; }
+    try {
+      const { results } = await call('search', { q: term });
+      if (q.value.trim() !== term) return;
+      const favIds = new Set(p.favorites.map((f) => f.id));
+      ac.innerHTML = results.length ? results.map((m) => `
+        <button class="ac-row" data-movie='${esc(JSON.stringify(m))}'>
+          ${m.poster ? `<img src="${m.poster}" alt="">` : '<span class="noimg"></span>'}
+          <span><b>${esc(m.title)}</b> <small>${m.year ?? ''}</small></span>
+          <span class="add">${favIds.has(m.id) ? '✓' : '+'}</span>
+        </button>`).join('') : '<div class="muted pad">No matches</div>';
+      ac.hidden = false;
+    } catch (err) { toast(friendlyError(err)); }
+  }, 220);
+  q.addEventListener('input', search);
+  ac.addEventListener('click', () => { q.value = ''; ac.hidden = true; });
+}
+
+// Taste fingerprint view
+function traitChip(t, i, editable = true) {
+  const c = CAT[t.category] || CAT.tone;
+  return `<button class="trait w${t.weight || 1} ${t.pinned ? 'pinned' : ''}" ${editable ? `data-trait="${i}"` : 'tabindex="-1"'} style="--c:${c.color}">
+    <span class="cat">${c.name}</span>${esc(t.label)}${t.pinned ? ' <span aria-label="pinned">📌</span>' : ''}</button>`;
+}
+
+function viewTaste(p) {
+  const fp = p.fingerprint;
+  const building = state.building.has(p.id) || !fp;
+  return `
+  <section class="taste">
+    <article class="fp-card" style="--pc:${p.color}">
+      <div class="eyebrow">${esc(p.name)}'s taste fingerprint</div>
+      ${building && !fp ? `<div class="analyzing"><div class="reel"></div><p>Breaking down ${p.favorites.length} favorites into pacing, structure, tone and dialogue…<br><small class="muted">First time takes about a minute. Each movie is only analyzed once.</small></p></div>` : `
+        <h1 class="fp-headline">${esc(fp.headline)}</h1>
+        <p class="fp-summary">${esc(fp.summary)}</p>
+        <div class="traits">${fp.traits.map((t, i) => traitChip(t, i)).join('')}<button class="trait add" id="add-trait">+ Add a trait</button></div>
+        ${fp.coincidences?.length ? `<p class="ignore"><b>Not what it's about:</b> ${fp.coincidences.map(esc).join(' · ')}</p>` : ''}
+        ${fp.avoid?.length ? `<p class="ignore"><b>Steering away from:</b> ${fp.avoid.map(esc).join(' · ')}</p>` : ''}
+        <p class="hint">Tap a trait to pin, reweight or remove it.</p>`}
+    </article>
+    <div class="row gap">
+      <button class="btn big flex" id="to-discover" ${!fp ? 'disabled' : ''}>See my picks</button>
+      <button class="btn ghost" id="rebuild" ${building ? 'disabled' : ''}>${building && fp ? 'Updating…' : 'Rebuild'}</button>
+    </div>
+    <header class="section-head small"><h2>Favorites <span class="muted">${p.favorites.length}/${MAX_FAVS}</span></h2><button class="link" id="add-favs">Edit</button></header>
+    <p class="muted small">Tap one to see its trait breakdown and tell us what you loved about it.</p>
+    <div class="fav-grid">${p.favorites.map((f) => `
+      <button class="fav" data-fav="${f.id}">
+        ${f.poster ? `<img src="${f.poster}" alt="">` : `<span class="noimg">${esc(f.title)}</span>`}
+        ${f.note ? '<span class="note-dot" title="You added a note">✎</span>' : ''}
+      </button>`).join('')}
+    </div>
+  </section>`;
+}
+
+function openTraitSheet(p, i) {
+  const t = p.fingerprint.traits[i];
+  const c = CAT[t.category] || CAT.tone;
+  openSheet(`
+    <div class="eyebrow" style="color:${c.color}">${c.name}</div>
+    <h2 class="sheet-title">${esc(t.label)}</h2>
+    <p>${esc(t.detail)}</p>
+    ${t.evidence?.length ? `<p class="muted small">Seen in: ${t.evidence.map(esc).join(', ')}</p>` : ''}
+    <div class="label">How much does this matter?</div>
+    <div class="seg" id="weight">${[1, 2, 3].map((w) => `<button class="${(t.weight || 1) === w ? 'on' : ''}" data-w="${w}">${['A lean', 'Strong', 'Core'][w - 1]}</button>`).join('')}</div>
+    <div class="row gap top">
+      <button class="btn flex" id="pin">${t.pinned ? 'Unpin' : 'Pin (always keep)'}</button>
+      <button class="btn danger" id="remove">Remove</button>
+    </div>`, (root) => {
+    const save = async (traits, extra = {}) => {
+      await F.updateDoc(personRef(p.id), { 'fingerprint.traits': traits, ...extra });
+      for (const k of Object.keys(state.recs)) if (k.includes(p.id)) delete state.recs[k];
+      closeSheet();
+    };
+    root.querySelectorAll('[data-w]').forEach((b) => { b.onclick = () => save(p.fingerprint.traits.map((x, j) => (j === i ? { ...x, weight: Number(b.dataset.w), pinned: true } : x))); });
+    $('#pin', root).onclick = () => save(p.fingerprint.traits.map((x, j) => (j === i ? { ...x, pinned: !x.pinned } : x)));
+    $('#remove', root).onclick = () => save(p.fingerprint.traits.filter((_, j) => j !== i), { removedTraits: F.arrayUnion(t.label) });
+  });
+}
+
+function openAddTraitSheet(p) {
+  openSheet(`
+    <h2 class="sheet-title">Add something you love</h2>
+    <p class="muted">Describe a quality, not a genre. "Whip-smart banter", "one location", "slow-burn dread".</p>
+    <form id="tf" class="stack">
+      <input id="tl" placeholder="e.g. Competent people under pressure" maxlength="60" required>
+      <div class="seg" id="tc">${Object.entries(CAT).map(([k, v], i) => `<button type="button" data-c="${k}" class="${i === 0 ? 'on' : ''}">${v.name}</button>`).join('')}</div>
+      <button class="btn big">Add and pin</button>
+    </form>`, (root) => {
+    let cat = 'structure';
+    root.querySelectorAll('[data-c]').forEach((b) => { b.onclick = () => { root.querySelectorAll('[data-c]').forEach((x) => x.classList.remove('on')); b.classList.add('on'); cat = b.dataset.c; }; });
+    $('#tf', root).onsubmit = async (e) => {
+      e.preventDefault();
+      const label = $('#tl', root).value.trim();
+      const trait = { category: cat, label, detail: 'You added this yourself.', weight: 3, evidence: [], pinned: true };
+      await F.updateDoc(personRef(p.id), { 'fingerprint.traits': [trait, ...p.fingerprint.traits], removedTraits: F.arrayRemove(label) });
+      for (const k of Object.keys(state.recs)) if (k.includes(p.id)) delete state.recs[k];
+      closeSheet();
+    };
+  });
+}
+
+async function openMovieSheet(p, id) {
+  const f = p.favorites.find((x) => x.id === id);
+  openSheet(`
+    <div class="movie-head">
+      ${f.poster ? `<img src="${f.poster}" alt="">` : ''}
+      <div><h2 class="sheet-title">${esc(f.title)}</h2><div class="muted">${f.year ?? ''}</div></div>
+    </div>
+    <label class="label" for="note">What did you love about it? <span class="muted">(optional, but it sharpens everything)</span></label>
+    <textarea id="note" rows="2" maxlength="200" placeholder="e.g. the whole movie is one frantic day of phone calls">${esc(f.note)}</textarea>
+    <div id="breakdown"><div class="analyzing small"><div class="reel"></div><p>Breaking it down…</p></div></div>
+    <div class="row gap top"><button class="btn flex" data-close>Done</button><button class="btn danger" id="unfav">Remove</button></div>`,
+  async (root) => {
+    const note = $('#note', root);
+    note.addEventListener('change', () => setNote(p, id, note.value));
+    note.addEventListener('blur', () => setNote(p, id, note.value));
+    $('#unfav', root).onclick = async () => { closeSheet(); await toggleFavorite(p, f); };
+    try {
+      const { analysis: a, detail: d } = await call('analyze', { id });
+      const box = $('#breakdown', root);
+      if (!box) return;
+      box.innerHTML = `
+        <p class="appeal">${esc(a.appeal)}</p>
+        <div class="meters">${[['Energy', a.energy], ['Intensity', a.intensity], ['Humor', a.humor], ['Darkness', a.darkness], ['Complexity', a.complexity]].map(([k, v]) => `<div><span>${k}</span><i style="--v:${v}"></i></div>`).join('')}</div>
+        <ul class="breakdown">${a.traits.map((t) => { const c = CAT[t.category] || CAT.tone; return `<li style="--c:${c.color}"><span class="cat">${c.name}</span><b>${esc(t.label)}</b><p>${esc(t.detail)}</p></li>`; }).join('')}</ul>
+        ${a.surface?.length ? `<p class="ignore"><b>Surface labels we ignore:</b> ${a.surface.map(esc).join(' · ')}</p>` : ''}
+        <p class="muted small">${esc(d.directors.join(', '))}${d.runtime ? ` · ${d.runtime} min` : ''}</p>`;
+    } catch (e) {
+      const box = $('#breakdown', root);
+      if (box) box.innerHTML = `<p class="error">${esc(friendlyError(e))}</p>`;
+    }
+  });
+}
+
+// Recommendation cards (shared by Discover, Tonight, Together)
+function recCard(pick, i, personIds) {
+  const m = pick.movie;
+  const fbState = pick._fb ?? (personById(personIds[0])?.feedback?.[m.id]?.v || 0);
+  const where = pick.onYourServices?.length ? pick.onYourServices : (m.providers.stream.length ? m.providers.stream : m.providers.free);
+  return `
+  <article class="rec" style="animation-delay:${Math.min(i, 8) * 50}ms">
+    <div class="rec-poster">${m.poster ? `<img loading="lazy" src="${m.poster}" alt="">` : ''}<span class="match">${pick.match}%</span></div>
+    <div class="rec-body">
+      <h3>${esc(m.title)} <small>${m.year ?? ''}</small></h3>
+      <div class="meta">${[m.runtime ? `${m.runtime} min` : '', m.genres.slice(0, 2).join(' / '), m.directors[0] ? `dir. ${m.directors[0]}` : ''].filter(Boolean).map(esc).join(' · ')}</div>
+      <p class="why">${esc(pick.why)}</p>
+      ${pick.for_each?.length ? `<ul class="for-each">${pick.for_each.map((x) => { const pp = state.people.find((q) => q.name === x.person); return `<li style="--c:${pp?.color || '#aaa'}"><b>${esc(x.person)}:</b> ${esc(x.reason)}</li>`; }).join('')}</ul>` : ''}
+      <div class="matched">${pick.matched.map((t) => `<span>${esc(t)}</span>`).join('')}</div>
+      <div class="where">
+        ${pick.unavailable ? '<span class="muted small">Not on your services</span>' : ''}
+        ${where.slice(0, 4).map((pv) => `<img src="${pv.logo}" alt="${esc(pv.name)}" title="${esc(pv.name)}">`).join('')}
+        ${!where.length && !pick.unavailable ? '<span class="muted small">Rent or buy</span>' : ''}
+        ${m.providers.link ? `<a class="link small" href="${m.providers.link}" target="_blank" rel="noopener">Where to watch</a>` : ''}
+      </div>
+      <div class="fb" data-pick="${i}">
+        <button class="${fbState > 0 ? 'on' : ''}" data-v="1" aria-label="More like this">👍</button>
+        <button class="${fbState < 0 ? 'on' : ''}" data-v="-1" aria-label="Not for me">👎</button>
+        <button class="${fbState === 2 ? 'on' : ''}" data-v="2" aria-label="Seen it and loved it">Seen, loved it</button>
+      </div>
+    </div>
+  </article>`;
+}
+
+function recList(key, params, emptyText) {
+  const r = state.recs[key];
+  if (!r) return `<div class="empty">${emptyText}</div>`;
+  const ids = params.personIds;
+  return `
+    ${r.error ? `<p class="error">${esc(r.error)}</p>` : ''}
+    <div class="recs">${r.picks.map((pk, i) => recCard(pk, i, ids)).join('')}</div>
+    ${r.loading ? `<div class="analyzing"><div class="reel"></div><p>Searching every genre for your kind of movie…<br><small class="muted">Checking each pick against TMDB and streaming availability.</small></p></div>` : r.picks.length ? '<button class="btn ghost wide" data-more>More picks</button>' : ''}`;
+}
+
+let currentRecs = null; // { key, params }
+function bindRecs(root) {
+  root.onclick = async (e) => {
+    if (e.target.closest('[data-more]') && currentRecs) loadRecs(currentRecs.key, currentRecs.params, true);
+    if (e.target.closest('[data-go]') && currentRecs) loadRecs(currentRecs.key, currentRecs.params);
+    const fbBtn = e.target.closest('.fb button');
+    if (fbBtn && currentRecs) {
+      const pick = state.recs[currentRecs.key].picks[Number(fbBtn.parentElement.dataset.pick)];
+      const v = Number(fbBtn.dataset.v);
+      if (v === 2) await addSeenFavorite(currentRecs.params.personIds, pick);
+      else await giveFeedback(currentRecs.params.personIds, pick, v);
+    }
+    if (e.target.closest('#to-settings')) openSettings();
+  };
+}
+
+async function addSeenFavorite(personIds, pick) {
+  const m = pick.movie;
+  for (const pid of personIds) {
+    const p = personById(pid);
+    if (p && !p.favorites.some((f) => f.id === m.id) && p.favorites.length < MAX_FAVS) await toggleFavorite(p, m);
+  }
+  pick._fb = 2;
+  toast('Added to favorites. Your fingerprint will update.');
+  render();
+}
+
+function viewDiscover(p) {
+  const key = `discover:${p.id}`;
+  currentRecs = { key, params: { personIds: [p.id] } };
+  if (!state.recs[key] && p.fingerprint && p.favorites.length >= MIN_FAVS) loadRecs(key, currentRecs.params);
+  return `
+  <section>
+    <header class="section-head"><h1>Picked for <em style="color:${p.color}">${esc(p.name)}</em></h1>
+    <p class="muted">${p.fingerprint ? esc(p.fingerprint.headline) : 'Add favorites on the Taste tab first.'}</p></header>
+    ${p.favorites.length < MIN_FAVS ? `<div class="empty">Pick ${MIN_FAVS} favorites on the <b>Taste</b> tab and your picks show up here.</div>` : recList(key, currentRecs.params, '')}
+  </section>`;
+}
+
+// Tonight mode
+function viewTonight() {
+  const t = state.tonight;
+  if (!t.who.length && active()) t.who = [active().id];
+  const allReady = state.people.filter((p) => t.who.includes(p.id)).every((p) => p.favorites.length >= MIN_FAVS);
+  const key = `tonight:${[...t.who].sort().join('+')}:${t.mood}:${t.maxRuntime}:${t.useServices}`;
+  currentRecs = { key, params: { personIds: t.who, mood: t.mood, maxRuntime: t.maxRuntime || null, useServices: t.useServices } };
+  const services = state.settings.serviceNames || [];
+  return `
+  <section class="tonight">
+    <header class="section-head"><h1>What are we watching <em>tonight?</em></h1></header>
+    <div class="label">Who's watching</div>
+    <div class="chips" id="t-who">${state.people.map((p) => `<button class="chip person ${t.who.includes(p.id) ? 'on' : ''}" data-who="${p.id}" style="--c:${p.color}"><span class="dot"></span>${esc(p.name)}</button>`).join('')}</div>
+    <div class="label">Mood</div>
+    <div class="chips" id="t-mood">${MOODS.map(([k, v]) => `<button class="chip ${t.mood === k ? 'on' : ''}" data-mood="${k}">${v}</button>`).join('')}</div>
+    <div class="label">Time</div>
+    <div class="seg" id="t-rt">${RUNTIMES.map(([k, v]) => `<button class="${t.maxRuntime === k ? 'on' : ''}" data-rt="${k}">${v}</button>`).join('')}</div>
+    <div class="label">Streaming</div>
+    ${services.length ? `<label class="toggle"><input type="checkbox" id="t-svc" ${t.useServices ? 'checked' : ''}><span></span>Only what's on ${services.length <= 3 ? esc(services.join(', ')) : `my ${services.length} services`}</label> <button class="link small" id="to-settings">Change</button>`
+      : `<button class="btn ghost" id="to-settings">Choose your streaming services</button>`}
+    <button class="btn big wide top" data-go ${!t.who.length || !allReady ? 'disabled' : ''}>${!allReady ? 'Everyone needs 5 favorites first' : 'Find tonight\u2019s movie'}</button>
+    ${state.recs[key] ? recList(key, currentRecs.params, '') : ''}
+  </section>`;
+}
+function bindTonight(root) {
+  bindRecs(root);
+  const t = state.tonight;
+  const base = root.onclick;
+  root.onclick = (e) => {
+    const w = e.target.closest('[data-who]');
+    if (w) { const id = w.dataset.who; t.who = t.who.includes(id) ? t.who.filter((x) => x !== id) : [...t.who, id]; render(); return; }
+    const m = e.target.closest('[data-mood]');
+    if (m) { t.mood = t.mood === m.dataset.mood ? null : m.dataset.mood; render(); return; }
+    const r = e.target.closest('[data-rt]');
+    if (r) { t.maxRuntime = Number(r.dataset.rt); render(); return; }
+    base(e);
+  };
+  const svc = $('#t-svc', root);
+  if (svc) svc.onchange = () => { t.useServices = svc.checked; render(); };
+}
+
+// Together: two-person blend
+function viewTogether() {
+  if (state.people.length < 2) {
+    return `<section><header class="section-head"><h1>Movies you'll <em>both</em> love</h1>
+      <p class="muted">Add a second person and Kindred blends your fingerprints into picks you'll both enjoy.</p></header>
+      <button class="btn big wide" data-add-person-inline>Add a person</button></section>`;
+  }
+  if (state.together.length !== 2) state.together = state.people.slice(0, 2).map((p) => p.id);
+  const [a, b] = state.together.map(personById);
+  const key = `together:${[...state.together].sort().join('+')}`;
+  currentRecs = { key, params: { personIds: state.together } };
+  const readyBoth = a.favorites.length >= MIN_FAVS && b.favorites.length >= MIN_FAVS;
+  const shared = a.fingerprint && b.fingerprint ? overlap(a.fingerprint.traits, b.fingerprint.traits) : null;
+  return `
+  <section class="together">
+    <header class="section-head"><h1>Movies you'll <em>both</em> love</h1></header>
+    ${state.people.length > 2 ? `<div class="chips" id="pair">${state.people.map((p) => `<button class="chip person ${state.together.includes(p.id) ? 'on' : ''}" data-pair="${p.id}" style="--c:${p.color}"><span class="dot"></span>${esc(p.name)}</button>`).join('')}</div>` : ''}
+    <div class="venn" style="--a:${a.color};--b:${b.color}">
+      <div class="circle a"><b>${esc(a.name)}</b>${a.fingerprint ? `<small>${esc(a.fingerprint.headline)}</small>` : '<small>Needs favorites</small>'}</div>
+      <div class="circle b"><b>${esc(b.name)}</b>${b.fingerprint ? `<small>${esc(b.fingerprint.headline)}</small>` : '<small>Needs favorites</small>'}</div>
+    </div>
+    ${shared ? `<div class="label">Where your tastes meet</div><div class="traits">${shared.both.length ? shared.both.map((t) => traitChip(t, 0, false)).join('') : '<span class="muted small">No exact overlap yet. Kindred will look for movies that bridge you.</span>'}</div>` : ''}
+    ${!readyBoth ? `<div class="empty">${esc([a, b].filter((p) => p.favorites.length < MIN_FAVS).map((p) => p.name).join(' and '))} still ${[a, b].filter((p) => p.favorites.length < MIN_FAVS).length > 1 ? 'need' : 'needs'} ${MIN_FAVS} favorites. Switch to them at the top, then pick on the Taste tab.</div>`
+      : state.recs[key] ? recList(key, currentRecs.params, '') : '<button class="btn big wide" data-go>Blend our tastes</button>'}
+  </section>`;
+}
+function overlap(ta, tb) {
+  const norm = (s) => s.toLowerCase().replace(/[^a-z ]/g, '').split(' ').filter((w) => w.length > 3);
+  const both = [];
+  for (const x of ta) {
+    const wx = new Set(norm(x.label));
+    const hit = tb.find((y) => y.category === x.category && norm(y.label).some((w) => wx.has(w)));
+    if (hit || tb.some((y) => y.label.toLowerCase() === x.label.toLowerCase())) both.push(x);
+  }
+  return { both };
+}
+function bindTogether(root) {
+  bindRecs(root);
+  const base = root.onclick;
+  root.onclick = (e) => {
+    if (e.target.closest('[data-add-person-inline]')) { promptAddPerson(); return; }
+    const pb = e.target.closest('[data-pair]');
+    if (pb) {
+      const id = pb.dataset.pair;
+      state.together = state.together.includes(id) ? state.together.filter((x) => x !== id) : [...state.together.slice(-1), id];
+      if (state.together.length < 2) state.together = [...state.together, state.people.find((p) => !state.together.includes(p.id)).id];
+      render();
+      return;
+    }
+    base(e);
+  };
+}
+
+// Settings: streaming services + account
+async function openSettings() {
+  const mine = new Set((state.settings.services || []).map(Number));
+  const isAnon = auth.currentUser?.isAnonymous;
+  openSheet(`
+    <h2 class="sheet-title">Your streaming services</h2>
+    <p class="muted">Tonight mode only shows what you can play right now.</p>
+    <div id="svc" class="svc-grid"><div class="loading-row">Loading services…</div></div>
+    <button class="btn big wide top" id="svc-save">Save</button>
+    <hr>
+    <h2 class="sheet-title small">Account</h2>
+    ${isAnon ? `<p class="muted small">Your profiles live on this device. Link Google to keep them and use them on another phone.</p><button class="btn ghost wide" id="google">Save with Google</button>`
+      : `<p class="muted small">Signed in as ${esc(auth.currentUser?.email || 'you')}.</p><button class="btn ghost wide" id="out">Sign out</button>`}
+    ${state.people.length ? `<button class="btn danger wide top" id="del-person">Delete ${esc(active().name)}'s profile</button>` : ''}`,
+  async (root) => {
+    try {
+      const { providers } = await call('providers', { region: state.settings.region || 'US' });
+      $('#svc', root).innerHTML = providers.map((p) => `
+        <button class="svc ${mine.has(p.id) ? 'on' : ''}" data-id="${p.id}" data-name="${esc(p.name)}">
+          ${p.logo ? `<img src="${p.logo}" alt="">` : ''}<span>${esc(p.name)}</span></button>`).join('');
+      $('#svc', root).onclick = (e) => { const b = e.target.closest('.svc'); if (b) b.classList.toggle('on'); };
+    } catch (e) { $('#svc', root).innerHTML = `<p class="error">${esc(friendlyError(e))}</p>`; }
+    $('#svc-save', root).onclick = async () => {
+      const on = [...root.querySelectorAll('.svc.on')];
+      await F.setDoc(uidRef(), { services: on.map((b) => Number(b.dataset.id)), serviceNames: on.map((b) => b.dataset.name), region: state.settings.region || 'US' }, { merge: true });
+      state.tonight.useServices = on.length > 0;
+      closeSheet();
+      toast('Saved');
+    };
+    const g = $('#google', root);
+    if (g) g.onclick = async () => { try { const r = await linkGoogle(); toast(r === 'linked' ? 'Saved to your Google account' : 'Switched to your Google account'); closeSheet(); } catch (e) { toast(friendlyError(e)); } };
+    const o = $('#out', root);
+    if (o) o.onclick = signOut;
+    const d = $('#del-person', root);
+    if (d) d.onclick = async () => {
+      if (d.dataset.armed) { const id = active().id; closeSheet(); await F.deleteDoc(personRef(id)); state.activeId = null; localStorage.removeItem('kindred.active'); }
+      else { d.dataset.armed = '1'; d.textContent = 'Tap again to delete for good'; }
+    };
+  });
+}
+
+// ---------- boot ----------
+document.querySelector('.nav').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tab]');
+  if (!b) return;
+  state.tab = b.dataset.tab;
+  state.pickerOpen = false;
+  location.hash = state.tab;
+  render();
+  window.scrollTo({ top: 0 });
+});
+$('#settings-btn').addEventListener('click', openSettings);
+
+const fromHash = location.hash.slice(1);
+if (['taste', 'discover', 'tonight', 'together'].includes(fromHash)) state.tab = fromHash;
+
+try {
+  await ready();
+  F.onSnapshot(uidRef(), (snap) => { state.settings = snap.data() || {}; });
+  F.onSnapshot(F.query(peopleCol(), F.orderBy('createdAt')), (snap) => {
+    state.people = snap.docs.map((d) => {
+      return { id: d.id, favorites: [], feedback: {}, ...d.data() };
+    });
+    if (!active() && state.people[0]) state.activeId = state.people[0].id;
+    // Re-render unless the user is typing in a search box.
+    if (!(document.activeElement && document.activeElement.id === 'q')) render();
+  });
+  document.body.classList.remove('booting');
+} catch (e) {
+  $('#view').innerHTML = `<p class="error pad">Couldn't start Kindred: ${esc(friendlyError(e))}</p>`;
+  document.body.classList.remove('booting');
+}
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

@@ -1,0 +1,71 @@
+name: Deploy to Firebase
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: firebase-deploy
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - run: npm ci
+        working-directory: functions
+      - name: Syntax check (node --check)
+        run: |
+          for f in functions/index.js functions/lib/*.js public/sw.js public/js/*.js; do
+            node --check "$f"
+          done
+      - name: Functions load
+        working-directory: functions
+        run: GCLOUD_PROJECT=demo-kindred node -e "require('./index.js')"
+
+  deploy:
+    needs: check
+    runs-on: ubuntu-latest
+    if: ${{ vars.FIREBASE_PROJECT_ID != '' }}
+    env:
+      PROJECT: ${{ vars.FIREBASE_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - run: npm ci
+        working-directory: functions
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - run: npm i -g firebase-tools@16
+
+      # Push API keys from GitHub secrets into Google Secret Manager, only when they changed.
+      - name: Sync function secrets
+        env:
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          sync() {
+            name="$1"; value="$2"
+            if [ -z "$value" ]; then echo "$name: no GitHub secret, keeping what's in Secret Manager"; return; fi
+            current="$(firebase functions:secrets:access "$name" --project "$PROJECT" 2>/dev/null || true)"
+            if [ "$current" = "$value" ]; then echo "$name: unchanged"; return; fi
+            printf '%s' "$value" | firebase functions:secrets:set "$name" --data-file=- --project "$PROJECT" --non-interactive --force
+            echo "$name: updated"
+          }
+          sync TMDB_KEY "$TMDB_KEY"
+          sync ANTHROPIC_API_KEY "$ANTHROPIC_API_KEY"
+
+      - name: Deploy hosting, functions and Firestore rules
+        run: firebase deploy --only hosting,functions,firestore --project "$PROJECT" --non-interactive --force
