@@ -228,7 +228,7 @@ exports.providers = onCall({ secrets: [TMDB_KEY] }, async (req) => {
     .sort((x, y) => ((x.display_priorities || {})[region] ?? x.display_priority) - ((y.display_priorities || {})[region] ?? y.display_priority))
     // Keep subscription services; drop rental stores, add-on channels and aggregator listings.
     .filter((p) => !/store|channel|justwatch|amazon video|with ads|roku premium|google play|youtube$|fandango|vudu|microsoft/i.test(p.provider_name))
-    .slice(0, 30)
+    .slice(0, 60)
     .map((p) => ({ id: p.provider_id, name: p.provider_name, logo: p.logo_path ? `https://image.tmdb.org/t/p/w92${p.logo_path}` : null }));
   return { providers: list };
 });

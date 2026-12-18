@@ -573,7 +573,9 @@ async function openMovieSheet(p, id) {
 function recCard(pick, i, personIds) {
   const m = pick.movie;
   const fbState = pick._fb ?? (personById(personIds[0])?.feedback?.[m.id]?.v || 0);
-  const where = pick.onYourServices?.length ? pick.onYourServices : (m.providers.stream.length ? m.providers.stream : m.providers.free);
+  const allWhere = pick.onYourServices?.length ? pick.onYourServices : (m.providers.stream.length ? m.providers.stream : m.providers.free);
+  // "Netflix" and "Netflix Standard with Ads" are one service to a viewer: show one logo.
+  const where = allWhere.filter((pv, i) => !allWhere.slice(0, i).some((q) => pv.name.startsWith(q.name)));
   const fresh = !pick._seen;
   pick._seen = true; // animate each card in once, not on every re-render
   return `
