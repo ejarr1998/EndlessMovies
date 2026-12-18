@@ -11,21 +11,26 @@ const personRef = (id) => F.doc(db, 'users', auth.currentUser.uid, 'people', id)
 
 const MIN_FAVS = 5;
 const MAX_FAVS = 20;
-const PERSON_COLORS = ['#ff7a59', '#6fd3c9', '#c9a2ff', '#f5b841'];
+const PERSON_COLORS = ['#ff3d81', '#22d3ee', '#b6ff5c', '#ffb547'];
 const CAT = {
-  structure: { name: 'Structure', color: '#f5b841' },
-  pacing: { name: 'Pacing', color: '#ff7a59' },
-  tone: { name: 'Tone', color: '#c9a2ff' },
-  dialogue: { name: 'Dialogue', color: '#6fd3c9' },
-  visual: { name: 'Directing', color: '#8fb8ff' },
-  performance: { name: 'Performance', color: '#ffa8c5' },
-  emotional: { name: 'Feeling', color: '#ffd28a' },
-  stakes: { name: 'Stakes', color: '#ff9e8a' },
-  lens: { name: 'Lens', color: '#a8e6a1' },
+  structure: { name: 'Structure', color: '#7c5cff' },
+  pacing: { name: 'Pacing', color: '#ff3d81' },
+  tone: { name: 'Tone', color: '#c084fc' },
+  dialogue: { name: 'Dialogue', color: '#22d3ee' },
+  visual: { name: 'Directing', color: '#60a5fa' },
+  performance: { name: 'Performance', color: '#f472b6' },
+  emotional: { name: 'Feeling', color: '#fbbf24' },
+  stakes: { name: 'Stakes', color: '#fb7185' },
+  lens: { name: 'Lens', color: '#b6ff5c' },
 };
 const MOODS = [
-  ['tense', 'Edge of my seat'], ['smart', 'Smart & talky'], ['funny', 'Easy & funny'],
-  ['heart', 'Make me feel'], ['mind', 'Mind-bending'], ['dark', 'Dark & gritty'], ['cozy', 'Cozy'],
+  ['tense', 'Edge of my seat', 'Pulse up, no breathers', 'linear-gradient(135deg,#ff3d81,#7c5cff)'],
+  ['smart', 'Smart & talky', 'Sharp minds, sharper lines', 'linear-gradient(135deg,#22d3ee,#7c5cff)'],
+  ['funny', 'Easy & funny', 'Laughs, low stakes', 'linear-gradient(135deg,#fbbf24,#ff3d81)'],
+  ['heart', 'Make me feel', 'Something that lands', 'linear-gradient(135deg,#f472b6,#fbbf24)'],
+  ['mind', 'Mind-bending', 'Pay attention', 'linear-gradient(135deg,#7c5cff,#b6ff5c)'],
+  ['dark', 'Dark & gritty', 'Morally grey', 'linear-gradient(135deg,#334155,#7c5cff)'],
+  ['cozy', 'Cozy', 'Warm and easy', 'linear-gradient(135deg,#fbbf24,#22d3ee)'],
 ];
 const RUNTIMES = [[100, 'Under 100 min'], [120, 'Under 2 hrs'], [0, 'Any length']];
 
@@ -165,13 +170,39 @@ async function loadRecs(key, params, more = false) {
 }
 
 // ---------- rendering ----------
+const TABS = ['taste', 'discover', 'tonight', 'together'];
+const pickerMode = (p) => p && state.tab === 'taste' && (p.favorites.length < MIN_FAVS || state.pickerOpen);
+
+/** Switch tabs with a View Transition where the browser supports it. */
+function go(tab) {
+  if (tab === state.tab && !state.pickerOpen) return;
+  state.tab = tab;
+  state.pickerOpen = false;
+  history.replaceState(null, '', `#${tab}`);
+  transition(() => { render(); window.scrollTo({ top: 0 }); });
+}
+function transition(fn) {
+  if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(fn);
+  else fn();
+}
+
 function render() {
   renderPeopleBar();
+  const idx = TABS.indexOf(state.tab);
   document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === state.tab));
+  $('.nav .pill').style.transform = `translateX(${idx * 100}%)`;
   const view = $('#view');
   if (!state.people.length) { view.innerHTML = viewWelcome(); bindWelcome(view); return; }
   const p = active();
-  if (state.tab === 'taste') { view.innerHTML = p.favorites.length < MIN_FAVS || state.pickerOpen ? viewPicker(p) : viewTaste(p); bindTaste(view, p); }
+  // Stay in the picker until the user taps the button, even after passing the minimum.
+  if (pickerMode(p)) state.pickerOpen = true;
+  // The picker updates in place so poster animations and scroll position survive each tap.
+  if (pickerMode(p) && view.dataset.picker === p.id) { refreshPicker(view, p); return; }
+  view.dataset.picker = '';
+  if (state.tab === 'taste') {
+    if (pickerMode(p)) { view.innerHTML = viewPicker(p); view.dataset.picker = p.id; bindPicker(view, p); }
+    else { view.innerHTML = viewTaste(p); bindTaste(view, p); }
+  }
   if (state.tab === 'discover') { view.innerHTML = viewDiscover(p); bindRecs(view); }
   if (state.tab === 'tonight') { view.innerHTML = viewTonight(); bindTonight(view); }
   if (state.tab === 'together') { view.innerHTML = viewTogether(); bindTogether(view); }
@@ -186,7 +217,7 @@ function renderPeopleBar() {
     </button>`).join('') + (state.people.length ? `<button class="chip ghost" data-add-person aria-label="Add a person">+</button>` : '');
   bar.onclick = (e) => {
     const b = e.target.closest('[data-person]');
-    if (b) { state.pickerOpen = false; setActive(b.dataset.person); }
+    if (b && b.dataset.person !== state.activeId) { state.pickerOpen = false; transition(() => setActive(b.dataset.person)); }
     if (e.target.closest('[data-add-person]')) promptAddPerson();
   };
 }
@@ -194,25 +225,25 @@ function renderPeopleBar() {
 function promptAddPerson() {
   openSheet(`
     <h2 class="sheet-title">Who else watches?</h2>
-    <p class="muted">Add a partner, friend or roommate. Each person gets their own taste fingerprint, and Together blends them.</p>
-    <form class="row" id="add-form"><input id="add-name" placeholder="Name" maxlength="30" autocomplete="off" required><button class="btn">Add</button></form>`,
+    <p class="muted">Add a partner, friend or roommate. Everyone gets their own taste fingerprint, and Together blends them.</p>
+    <form class="row gap" id="add-form"><input id="add-name" placeholder="Name" maxlength="30" autocomplete="off" required><button class="btn">Add</button></form>`,
   (root) => {
     $('#add-name', root).focus();
-    $('#add-form', root).onsubmit = async (e) => { e.preventDefault(); closeSheet(); await addPerson($('#add-name', root).value); state.tab = 'taste'; render(); };
+    $('#add-form', root).onsubmit = async (e) => { e.preventDefault(); closeSheet(); state.tab = 'taste'; await addPerson($('#add-name', root).value); };
   });
 }
 
 // Welcome
 function viewWelcome() {
   return `
-  <section class="hero">
-    <div class="logo-big" aria-hidden="true"><span></span><span></span></div>
+  <section class="hero reveal">
+    <div class="orbs" aria-hidden="true"><span></span><span></span></div>
     <h1>Movies matched on <em>why</em> you love them.</h1>
-    <p class="lede">Loved <b>Draft Day</b>? Other sites hand you more football. Kindred sees a one-day, ticking-clock, big-decision story and finds <b>Margin Call</b>, <b>Argo</b> and <b>The Social Network</b>.</p>
+    <p class="lede">Loved <b>Draft Day</b>? Other apps hand you more football. Kindred sees a one-day, ticking-clock, big-decision story and finds <b>Margin Call</b>, <b>Argo</b> and <b>The Social Network</b>.</p>
     <form id="welcome-form" class="stack">
       <label class="label" for="w-name">What should we call you?</label>
       <input id="w-name" placeholder="Your first name" maxlength="30" autocomplete="given-name" required>
-      <button class="btn big">Start with 5 favorites</button>
+      <button class="btn big">Pick your favorites</button>
     </form>
   </section>`;
 }
@@ -221,27 +252,48 @@ function bindWelcome(root) {
 }
 
 // Picker: tap 5 to 20 favorites
+function stripHTML(p) {
+  return p.favorites.map((f) => `<button class="mini" data-unfav="${f.id}" title="Remove ${esc(f.title)}">${f.poster ? `<img src="${f.poster}" alt="">` : `<span>${esc(f.title)}</span>`}<i>×</i></button>`).join('');
+}
+function ctaLabel(p) {
+  const n = p.favorites.length;
+  if (n < MIN_FAVS) return `Pick ${MIN_FAVS - n} more`;
+  return p.fingerprint && state.pickerOpen ? 'Done, update my style' : 'Decode my taste';
+}
 function viewPicker(p) {
   const n = p.favorites.length;
-  const pct = Math.min(100, (n / MIN_FAVS) * 100);
   return `
   <section class="picker">
-    <header class="section-head">
-      <h1>${n < MIN_FAVS ? `${esc(p.name)}, pick movies you <em>love</em>` : 'Add more favorites'}</h1>
-      <p class="muted">Tap at least ${MIN_FAVS}, up to ${MAX_FAVS}. More picks, sharper fingerprint. Mix genres: we're looking for what they share underneath.</p>
+    <header class="section-head reveal">
+      <h1>${n < MIN_FAVS && !p.fingerprint ? `${esc(p.name)}, tap movies you <em>love</em>` : 'Tune your <em>favorites</em>'}</h1>
+      <p class="muted">Pick ${MIN_FAVS} to ${MAX_FAVS}. Mix it up: Kindred looks for what they share underneath the genre.</p>
     </header>
     <div class="search">
-      <input id="q" type="search" placeholder="Search any movie…" autocomplete="off" enterkeyhint="search">
+      <input id="q" type="search" placeholder="Search any movie" autocomplete="off" enterkeyhint="search">
       <div id="ac" class="ac" hidden></div>
     </div>
-    ${n ? `<div class="fav-strip">${p.favorites.map((f) => `<button class="mini" data-unfav="${f.id}" title="Remove ${esc(f.title)}">${f.poster ? `<img src="${f.poster}" alt="">` : `<span>${esc(f.title)}</span>`}<i>×</i></button>`).join('')}</div>` : ''}
+    <div class="fav-strip" id="strip">${stripHTML(p)}</div>
     <div id="grid" class="poster-grid"><div class="loading-row">Loading posters…</div></div>
-    <button id="more-posters" class="btn ghost wide" hidden>Show more</button>
+    <button id="more-posters" class="btn ghost wide" hidden>Load more</button>
     <div class="cta-bar">
-      <div class="meter"><span style="width:${pct}%"></span></div>
-      <button id="build" class="btn big" ${n < MIN_FAVS ? 'disabled' : ''}>${n < MIN_FAVS ? `${n} of ${MIN_FAVS} picked` : p.fingerprint && state.pickerOpen ? 'Done, update my style' : `Find my style (${n})`}</button>
+      <div class="ring" id="ring" style="--p:${Math.min(100, (n / MAX_FAVS) * 100)}"><b>${n}</b><small>/${MAX_FAVS}</small></div>
+      <button id="build" class="btn big" ${n < MIN_FAVS ? 'disabled' : ''}>${ctaLabel(p)}</button>
     </div>
   </section>`;
+}
+function refreshPicker(root, p) {
+  const n = p.favorites.length;
+  const strip = $('#strip', root);
+  const have = new Set([...strip.querySelectorAll('[data-unfav]')].map((b) => Number(b.dataset.unfav)));
+  const want = new Set(p.favorites.map((f) => f.id));
+  if (have.size !== want.size || [...want].some((id) => !have.has(id))) { strip.innerHTML = stripHTML(p); strip.scrollLeft = strip.scrollWidth; }
+  const ring = $('#ring', root);
+  ring.style.setProperty('--p', Math.min(100, (n / MAX_FAVS) * 100));
+  ring.querySelector('b').textContent = n;
+  const build = $('#build', root);
+  build.disabled = n < MIN_FAVS;
+  build.textContent = ctaLabel(p);
+  root.querySelectorAll('.poster[data-id]').forEach((el) => el.classList.toggle('on', want.has(Number(el.dataset.id))));
 }
 
 const starterCache = { page: 0, items: [] };
@@ -249,27 +301,57 @@ async function loadStarters(grid, p, next = false) {
   if (next || !starterCache.items.length) {
     starterCache.page += 1;
     const res = await call('starter', { page: starterCache.page });
-    starterCache.items.push(...res.results);
+    const known = new Set(starterCache.items.map((m) => m.id));
+    starterCache.items.push(...res.results.filter((m) => !known.has(m.id)));
   }
   paintGrid(grid, p);
 }
+/** Appends only posters not yet on screen, with a staggered entrance. */
 function paintGrid(grid, p) {
+  if (grid.querySelector('.loading-row')) grid.innerHTML = '';
+  const shown = grid.querySelectorAll('.poster').length;
   const favIds = new Set(p.favorites.map((f) => f.id));
-  grid.innerHTML = starterCache.items.map((m) => `
-    <button class="poster ${favIds.has(m.id) ? 'on' : ''}" data-movie='${esc(JSON.stringify(m))}'>
+  grid.insertAdjacentHTML('beforeend', starterCache.items.slice(shown).map((m, i) => `
+    <button class="poster ${favIds.has(m.id) ? 'on' : ''}" data-id="${m.id}" data-movie='${esc(JSON.stringify(m))}' style="animation-delay:${Math.min(i, 24) * 25}ms">
       <img loading="lazy" src="${m.poster}" alt="${esc(m.title)}">
       <span class="check" aria-hidden="true">✓</span>
       <span class="cap">${esc(m.title)} <small>${m.year ?? ''}</small></span>
-    </button>`).join('');
+    </button>`).join(''));
+}
+
+/** Ripple from the tap point, then fly a copy of the poster into the favorites strip. */
+function selectFx(card, e) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const r = card.getBoundingClientRect();
+  const rip = document.createElement('span');
+  rip.className = 'ripple';
+  rip.style.left = `${(e.clientX || r.left + r.width / 2) - r.left}px`;
+  rip.style.top = `${(e.clientY || r.top + r.height / 2) - r.top}px`;
+  card.appendChild(rip);
+  setTimeout(() => rip.remove(), 650);
+  const strip = $('#strip');
+  const img = card.querySelector('img');
+  if (!strip || !img) return;
+  const s = strip.getBoundingClientRect();
+  const fly = img.cloneNode();
+  fly.className = 'flyer';
+  Object.assign(fly.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+  document.body.appendChild(fly);
+  const tx = Math.min(s.right - 50, s.left + strip.scrollWidth) - r.left;
+  const ty = s.top + 6 - r.top;
+  fly.animate([
+    { transform: 'translate(0,0) scale(1)', opacity: 1 },
+    { transform: `translate(${tx * 0.6}px, ${ty * 0.6 - 40}px) scale(.6)`, opacity: 1, offset: 0.6 },
+    { transform: `translate(${tx}px, ${ty}px) scale(${50 / r.width})`, opacity: 0.2 },
+  ], { duration: 650, easing: 'cubic-bezier(.2,.9,.25,1)' }).onfinish = () => fly.remove();
 }
 
 function bindTaste(root, p) {
-  if (p.favorites.length < MIN_FAVS || state.pickerOpen) return bindPicker(root, p);
   root.onclick = async (e) => {
     const t = e.target;
-    if (t.closest('#add-favs')) { state.pickerOpen = true; render(); }
+    if (t.closest('#add-favs')) { state.pickerOpen = true; transition(render); }
     if (t.closest('#rebuild')) rebuildFingerprint(p);
-    if (t.closest('#to-discover')) { state.tab = 'discover'; render(); }
+    if (t.closest('#to-discover')) go('discover');
     const fav = t.closest('[data-fav]');
     if (fav) openMovieSheet(p, Number(fav.dataset.fav));
     const trait = t.closest('[data-trait]');
@@ -282,23 +364,36 @@ function bindTaste(root, p) {
 function bindPicker(root, p) {
   const grid = $('#grid', root);
   if (starterCache.items.length) paintGrid(grid, p);
-  loadStarters(grid, p).then(() => { $('#more-posters', root).hidden = false; }).catch((e) => { grid.innerHTML = `<p class="error">${esc(friendlyError(e))}</p>`; });
+  loadStarters(grid, p).then(() => { const m = $('#more-posters', root); if (m) m.hidden = false; }).catch((e) => { grid.innerHTML = `<p class="error">${esc(friendlyError(e))}</p>`; });
+
+  // Spotlight that follows the pointer across posters.
+  grid.addEventListener('pointermove', (e) => {
+    const card = e.target.closest('.poster');
+    if (!card) return;
+    const r = card.getBoundingClientRect();
+    card.style.setProperty('--mx', `${((e.clientX - r.left) / r.width) * 100}%`);
+    card.style.setProperty('--my', `${((e.clientY - r.top) / r.height) * 100}%`);
+  });
 
   root.onclick = async (e) => {
     const card = e.target.closest('[data-movie]');
     if (card) {
       const m = JSON.parse(card.dataset.movie);
-      card.classList.toggle('on');
-      await toggleFavorite(p, m);
+      const me = active();
+      const adding = !me.favorites.some((f) => f.id === m.id);
+      if (adding && me.favorites.length < MAX_FAVS && card.classList.contains('poster')) selectFx(card, e);
+      await toggleFavorite(me, m);
     }
     const un = e.target.closest('[data-unfav]');
-    if (un) await toggleFavorite(p, { id: Number(un.dataset.unfav) });
-    if (e.target.closest('#more-posters')) loadStarters(grid, p, true);
+    if (un) await toggleFavorite(active(), { id: Number(un.dataset.unfav) });
+    if (e.target.closest('#more-posters')) loadStarters(grid, active(), true);
     if (e.target.closest('#build')) {
+      const me = active();
       state.pickerOpen = false;
-      const stale = !p.fingerprint || p.fingerprintHash !== p.favorites.map((f) => f.id).sort((a, b) => a - b).join(',');
-      render();
-      if (stale) rebuildFingerprint(p);
+      const stale = !me.fingerprint || me.fingerprintHash !== me.favorites.map((f) => f.id).sort((a, b) => a - b).join(',');
+      if (stale) rebuildFingerprint(me);
+      $('#view').dataset.picker = '';
+      transition(render);
     }
   };
 
@@ -326,22 +421,51 @@ function bindPicker(root, p) {
 // Taste fingerprint view
 function traitChip(t, i, editable = true) {
   const c = CAT[t.category] || CAT.tone;
-  return `<button class="trait w${t.weight || 1} ${t.pinned ? 'pinned' : ''}" ${editable ? `data-trait="${i}"` : 'tabindex="-1"'} style="--c:${c.color}">
-    <span class="cat">${c.name}</span>${esc(t.label)}${t.pinned ? ' <span aria-label="pinned">📌</span>' : ''}</button>`;
+  const w = t.weight || 1;
+  return `<button class="trait ${t.pinned ? 'pinned' : ''}" ${editable ? `data-trait="${i}"` : 'tabindex="-1"'} style="--c:${c.color};animation-delay:${Math.min(i, 12) * 40}ms">
+    <span class="cat">${c.name}${t.pinned ? ' · pinned' : ''}</span>${esc(t.label)}
+    <span class="w" aria-label="weight ${w} of 3">${[1, 2, 3].map((k) => `<i class="${k <= w ? 'on' : ''}"></i>`).join('')}</span></button>`;
+}
+
+/** Radar chart of trait weight per craft category; several series overlay for blends. */
+function radar(series) {
+  const keys = Object.keys(CAT);
+  const n = keys.length, cx = 160, cy = 150, R = 105;
+  const pt = (i, f) => {
+    const a = (Math.PI * 2 * i) / n - Math.PI / 2;
+    return [cx + Math.cos(a) * R * f, cy + Math.sin(a) * R * f];
+  };
+  const webs = [0.33, 0.66, 1].map((f) => `<polygon class="web" points="${keys.map((_, i) => pt(i, f).join(',')).join(' ')}"/>`).join('');
+  const axes = keys.map((_, i) => { const [x, y] = pt(i, 1); return `<line class="axis" x1="${cx}" y1="${cy}" x2="${x}" y2="${y}"/>`; }).join('');
+  const labels = keys.map((k, i) => {
+    const [x, y] = pt(i, 1.2);
+    return `<text x="${x}" y="${y}" text-anchor="${Math.abs(x - cx) < 8 ? 'middle' : x > cx ? 'start' : 'end'}" dominant-baseline="middle">${CAT[k].name}</text>`;
+  }).join('');
+  const shapes = series.map((s, si) => {
+    const totals = keys.map((k) => s.traits.filter((t) => t.category === k).reduce((sum, t) => sum + (t.weight || 1), 0));
+    const max = Math.max(3, ...totals);
+    const pts = totals.map((v, i) => pt(i, Math.max(0.1, v / max)));
+    return `<g style="color:${s.color}"><polygon class="shape ${si ? 'b' : ''}" points="${pts.map((q) => q.join(',')).join(' ')}" fill="${s.color}" stroke="${s.color}"/>
+      ${pts.map(([x, y], i) => (totals[i] ? `<circle class="pt" cx="${x}" cy="${y}" r="3.5" fill="${s.color}"/>` : '')).join('')}</g>`;
+  }).join('');
+  return `<svg class="radar" viewBox="-10 0 340 300" role="img" aria-label="Taste shape by category">${webs}${axes}${shapes}${labels}</svg>`;
 }
 
 function viewTaste(p) {
   const fp = p.fingerprint;
   const building = state.building.has(p.id) || !fp;
   return `
-  <section class="taste">
+  <section class="taste reveal">
     <article class="fp-card" style="--pc:${p.color}">
-      <div class="eyebrow">${esc(p.name)}'s taste fingerprint</div>
-      ${building && !fp ? `<div class="analyzing"><div class="reel"></div><p>Breaking down ${p.favorites.length} favorites into pacing, structure, tone and dialogue…<br><small class="muted">First time takes about a minute. Each movie is only analyzed once.</small></p></div>` : `
-        <h1 class="fp-headline">${esc(fp.headline)}</h1>
-        <p class="fp-summary">${esc(fp.summary)}</p>
+      <div class="eyebrow">${esc(p.name)} · taste fingerprint</div>
+      ${building && !fp ? `<div class="analyzing"><div class="scan"></div><p>Decoding ${p.favorites.length} favorites into pacing, structure, tone and dialogue…<small class="steps">The first run takes about a minute. Every movie is analyzed once, then cached.</small></p></div>` : `
+        <div class="fp-top">
+          <div><h1 class="fp-headline">${esc(fp.headline)}</h1><p class="fp-summary">${esc(fp.summary)}</p></div>
+          ${radar([{ traits: fp.traits, color: p.color }])}
+        </div>
+        <div class="label">Your traits</div>
         <div class="traits">${fp.traits.map((t, i) => traitChip(t, i)).join('')}<button class="trait add" id="add-trait">+ Add a trait</button></div>
-        ${fp.coincidences?.length ? `<p class="ignore"><b>Not what it's about:</b> ${fp.coincidences.map(esc).join(' · ')}</p>` : ''}
+        ${fp.coincidences?.length ? `<p class="ignore"><b>Not what it's about:</b> ${fp.coincidences.map((x) => `<s>${esc(x)}</s>`).join(' · ')}</p>` : ''}
         ${fp.avoid?.length ? `<p class="ignore"><b>Steering away from:</b> ${fp.avoid.map(esc).join(' · ')}</p>` : ''}
         <p class="hint">Tap a trait to pin, reweight or remove it.</p>`}
     </article>
@@ -350,10 +474,10 @@ function viewTaste(p) {
       <button class="btn ghost" id="rebuild" ${building ? 'disabled' : ''}>${building && fp ? 'Updating…' : 'Rebuild'}</button>
     </div>
     <header class="section-head small"><h2>Favorites <span class="muted">${p.favorites.length}/${MAX_FAVS}</span></h2><button class="link" id="add-favs">Edit</button></header>
-    <p class="muted small">Tap one to see its trait breakdown and tell us what you loved about it.</p>
-    <div class="fav-grid">${p.favorites.map((f) => `
-      <button class="fav" data-fav="${f.id}">
-        ${f.poster ? `<img src="${f.poster}" alt="">` : `<span class="noimg">${esc(f.title)}</span>`}
+    <p class="muted small">Tap a poster for its trait breakdown, and tell Kindred what you loved about it.</p>
+    <div class="fav-grid">${p.favorites.map((f, i) => `
+      <button class="fav" data-fav="${f.id}" style="animation-delay:${Math.min(i, 20) * 30}ms">
+        ${f.poster ? `<img src="${f.poster}" alt="${esc(f.title)}">` : `<span class="noimg">${esc(f.title)}</span>`}
         ${f.note ? '<span class="note-dot" title="You added a note">✎</span>' : ''}
       </button>`).join('')}
     </div>
@@ -416,7 +540,7 @@ async function openMovieSheet(p, id) {
     </div>
     <label class="label" for="note">What did you love about it? <span class="muted">(optional, but it sharpens everything)</span></label>
     <textarea id="note" rows="2" maxlength="200" placeholder="e.g. the whole movie is one frantic day of phone calls">${esc(f.note)}</textarea>
-    <div id="breakdown"><div class="analyzing small"><div class="reel"></div><p>Breaking it down…</p></div></div>
+    <div id="breakdown"><div class="analyzing small"><div class="scan"></div><p>Breaking it down…</p></div></div>
     <div class="row gap top"><button class="btn flex" data-close>Done</button><button class="btn danger" id="unfav">Remove</button></div>`,
   async (root) => {
     const note = $('#note', root);
@@ -445,9 +569,12 @@ function recCard(pick, i, personIds) {
   const m = pick.movie;
   const fbState = pick._fb ?? (personById(personIds[0])?.feedback?.[m.id]?.v || 0);
   const where = pick.onYourServices?.length ? pick.onYourServices : (m.providers.stream.length ? m.providers.stream : m.providers.free);
+  const fresh = !pick._seen;
+  pick._seen = true; // animate each card in once, not on every re-render
   return `
-  <article class="rec" style="animation-delay:${Math.min(i, 8) * 50}ms">
-    <div class="rec-poster">${m.poster ? `<img loading="lazy" src="${m.poster}" alt="">` : ''}<span class="match">${pick.match}%</span></div>
+  <article class="rec ${fresh ? '' : 'seen'}" style="animation-delay:${Math.min(i % 10, 8) * 60}ms">
+    ${m.backdrop || m.poster ? `<div class="bg" style="background-image:url('${m.backdrop || m.poster}')"></div>` : ''}
+    <div class="rec-poster">${m.poster ? `<img loading="lazy" src="${m.poster}" alt="${esc(m.title)}">` : ''}<span class="gauge" style="--m:${pick.match}"><b>${pick.match}</b></span></div>
     <div class="rec-body">
       <h3>${esc(m.title)} <small>${m.year ?? ''}</small></h3>
       <div class="meta">${[m.runtime ? `${m.runtime} min` : '', m.genres.slice(0, 2).join(' / '), m.directors[0] ? `dir. ${m.directors[0]}` : ''].filter(Boolean).map(esc).join(' · ')}</div>
@@ -476,7 +603,7 @@ function recList(key, params, emptyText) {
   return `
     ${r.error ? `<p class="error">${esc(r.error)}</p>` : ''}
     <div class="recs">${r.picks.map((pk, i) => recCard(pk, i, ids)).join('')}</div>
-    ${r.loading ? `<div class="analyzing"><div class="reel"></div><p>Searching every genre for your kind of movie…<br><small class="muted">Checking each pick against TMDB and streaming availability.</small></p></div>` : r.picks.length ? '<button class="btn ghost wide" data-more>More picks</button>' : ''}`;
+    ${r.loading ? `<div class="analyzing"><div class="scan"></div><p>Scanning every genre for your kind of movie…<small class="steps">Matching craft traits, then verifying each pick and where it streams.</small></p></div>${r.picks.length ? '' : '<div class="recs"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>'}` : r.picks.length ? '<button class="btn ghost wide" data-more>More picks</button>' : ''}`;
 }
 
 let currentRecs = null; // { key, params }
@@ -528,11 +655,11 @@ function viewTonight() {
   const services = state.settings.serviceNames || [];
   return `
   <section class="tonight">
-    <header class="section-head"><h1>What are we watching <em>tonight?</em></h1></header>
+    <header class="section-head reveal"><h1>What are we watching <em>tonight?</em></h1></header>
     <div class="label">Who's watching</div>
     <div class="chips" id="t-who">${state.people.map((p) => `<button class="chip person ${t.who.includes(p.id) ? 'on' : ''}" data-who="${p.id}" style="--c:${p.color}"><span class="dot"></span>${esc(p.name)}</button>`).join('')}</div>
     <div class="label">Mood</div>
-    <div class="chips" id="t-mood">${MOODS.map(([k, v]) => `<button class="chip ${t.mood === k ? 'on' : ''}" data-mood="${k}">${v}</button>`).join('')}</div>
+    <div class="mood-grid" id="t-mood">${MOODS.map(([k, v, sub, g]) => `<button class="mood ${t.mood === k ? 'on' : ''}" data-mood="${k}" style="--g:${g}"><span>${v}</span><small>${sub}</small></button>`).join('')}</div>
     <div class="label">Time</div>
     <div class="seg" id="t-rt">${RUNTIMES.map(([k, v]) => `<button class="${t.maxRuntime === k ? 'on' : ''}" data-rt="${k}">${v}</button>`).join('')}</div>
     <div class="label">Streaming</div>
@@ -572,14 +699,18 @@ function viewTogether() {
   currentRecs = { key, params: { personIds: state.together } };
   const readyBoth = a.favorites.length >= MIN_FAVS && b.favorites.length >= MIN_FAVS;
   const shared = a.fingerprint && b.fingerprint ? overlap(a.fingerprint.traits, b.fingerprint.traits) : null;
+  const seen = state.vennSeen === key;
+  state.vennSeen = key; // play the merge animation once per pairing
   return `
   <section class="together">
-    <header class="section-head"><h1>Movies you'll <em>both</em> love</h1></header>
+    <header class="section-head reveal"><h1>Movies you'll <em>both</em> love</h1></header>
     ${state.people.length > 2 ? `<div class="chips" id="pair">${state.people.map((p) => `<button class="chip person ${state.together.includes(p.id) ? 'on' : ''}" data-pair="${p.id}" style="--c:${p.color}"><span class="dot"></span>${esc(p.name)}</button>`).join('')}</div>` : ''}
-    <div class="venn" style="--a:${a.color};--b:${b.color}">
+    <div class="venn ${seen ? 'seen' : ''}" style="--a:${a.color};--b:${b.color}">
       <div class="circle a"><b>${esc(a.name)}</b>${a.fingerprint ? `<small>${esc(a.fingerprint.headline)}</small>` : '<small>Needs favorites</small>'}</div>
       <div class="circle b"><b>${esc(b.name)}</b>${b.fingerprint ? `<small>${esc(b.fingerprint.headline)}</small>` : '<small>Needs favorites</small>'}</div>
     </div>
+    ${a.fingerprint && b.fingerprint ? `<div class="label">Your shapes, overlaid</div><div class="${seen ? 'seen' : ''}">${radar([{ traits: a.fingerprint.traits, color: a.color }, { traits: b.fingerprint.traits, color: b.color }])}</div>
+      <div class="legend"><span style="--c:${a.color}">${esc(a.name)}</span><span style="--c:${b.color}">${esc(b.name)}</span></div>` : ''}
     ${shared ? `<div class="label">Where your tastes meet</div><div class="traits">${shared.both.length ? shared.both.map((t) => traitChip(t, 0, false)).join('') : '<span class="muted small">No exact overlap yet. Kindred will look for movies that bridge you.</span>'}</div>` : ''}
     ${!readyBoth ? `<div class="empty">${esc([a, b].filter((p) => p.favorites.length < MIN_FAVS).map((p) => p.name).join(' and '))} still ${[a, b].filter((p) => p.favorites.length < MIN_FAVS).length > 1 ? 'need' : 'needs'} ${MIN_FAVS} favorites. Switch to them at the top, then pick on the Taste tab.</div>`
       : state.recs[key] ? recList(key, currentRecs.params, '') : '<button class="btn big wide" data-go>Blend our tastes</button>'}
@@ -656,12 +787,7 @@ async function openSettings() {
 // ---------- boot ----------
 document.querySelector('.nav').addEventListener('click', (e) => {
   const b = e.target.closest('[data-tab]');
-  if (!b) return;
-  state.tab = b.dataset.tab;
-  state.pickerOpen = false;
-  location.hash = state.tab;
-  render();
-  window.scrollTo({ top: 0 });
+  if (b) go(b.dataset.tab);
 });
 $('#settings-btn').addEventListener('click', openSettings);
 
