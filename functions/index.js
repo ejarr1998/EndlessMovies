@@ -467,7 +467,7 @@ async function runRecommend(uid, { people, data, region, myServices, serviceName
   for (const t of (Array.isArray(data.excludeTitles) ? data.excludeTitles : []).slice(0, 60)) excludeTitles.push(String(t).slice(0, 80));
 
   const minYear = includeClassics ? null : MIN_YEAR;
-  const count = tonight ? 22 : 18;
+  const count = tonight ? 14 : 13; // 10 are shown; the rest cover picks that fail verification or were shown recently
   const { system, user } = P.recommendPrompt({
     nudity, englishOnly, people, count, moods, genres, themes, refs, duel, eras, discovery, maxRuntime,
     minYear: eras.includes('classic') ? null : minYear,
@@ -476,7 +476,7 @@ async function runRecommend(uid, { people, data, region, myServices, serviceName
     // Without taste, past picks would prime the model toward the old taste, so they are only filtered after.
     recentlyShown: data.useTaste === false ? [] : recentTitles,
   });
-  const { picks } = await claude(uid, { system, user, schema: P.RECS_SCHEMA, effort: 'medium', kind: 'recommend' });
+  const { picks } = await claude(uid, { system, user, schema: P.RECS_SCHEMA, effort: 'low', kind: 'recommend' });
 
   const verified = await mapLimit(picks, 6, async (pick) => {
     try {
