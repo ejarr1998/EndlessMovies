@@ -90,6 +90,10 @@ const PICK = obj({
   match: int('Match strength 50 to 99.'),
 });
 
+const THEME_POOL_SCHEMA = obj({
+  movies: arr(obj({ title: str('Exact original release title.'), year: int('Release year.') }), 'Well-known films that clearly fit.'),
+});
+
 const RECS_SCHEMA = obj({
   picks: arr(PICK, 'Ranked best first.'),
 });
@@ -193,6 +197,6 @@ function recommendPrompt({ people, count, moods = [], genres = [], themes = [], 
 
 module.exports = {
   CATEGORIES, MOODS, THEMES, ERAS, DISCOVERY, GENRES,
-  ANALYSIS_SCHEMA, FINGERPRINT_SCHEMA, RECS_SCHEMA,
+  ANALYSIS_SCHEMA, FINGERPRINT_SCHEMA, RECS_SCHEMA, THEME_POOL_SCHEMA,
   analysisPrompt, fingerprintPrompt, recommendPrompt,
 };

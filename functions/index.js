@@ -63,6 +63,33 @@ async function themeKeywordIds(t, key) {
   }
   return themeIdCache[key];
 }
+// Face-off pools for a story type: TMDB keywords are too noisy, so Claude lists films that truly fit,
+// each verified on TMDB, cached for everyone in themes/{key}.
+const THEME_POOL_VERSION = 1;
+async function themePool(uid, key) {
+  const ref = db.doc(`themes/${key}`);
+  const snap = await ref.get();
+  if (snap.exists && snap.get('v') === THEME_POOL_VERSION) return snap.get('movies') || [];
+  const { movies } = await claude(uid, {
+    system: 'You are a film expert building a quick this-or-that game.',
+    user: `List 50 English-language feature films, released 1980 or later, that are clearly and centrally this kind of story:\n${P.THEMES[key]}\nOnly films most adult moviegoers have heard of. Spread them across genres, tones and decades. No duplicates, no sequels of the same series.`,
+    schema: P.THEME_POOL_SCHEMA,
+    effort: 'low',
+  });
+  const t = tmdb();
+  const found = await mapLimit(movies.slice(0, 60), 8, async (m) => {
+    try {
+      const res = await t.get('/search/movie', { query: m.title, include_adult: false });
+      const want = normTitle(m.title);
+      const hit = (res.results || []).find((r) => normTitle(r.title) === want && Math.abs(Number(String(r.release_date || '').slice(0, 4)) - m.year) <= 1);
+      return hit && hit.poster_path && (hit.vote_count || 0) >= 200 ? slim(hit) : null;
+    } catch { return null; }
+  });
+  const seen = new Set();
+  const list = found.filter((m) => m && !seen.has(m.id) && seen.add(m.id));
+  if (list.length >= 20) await ref.set({ v: THEME_POOL_VERSION, movies: list, at: Date.now() });
+  return list;
+}
 const ANALYSIS_VERSION = 1; // bump to re-analyze every movie after a prompt change
 
 const withSecrets = (opts = {}) => ({ secrets: [TMDB_KEY, ANTHROPIC_API_KEY, OMDB_KEY], timeoutSeconds: 540, memory: '512MiB', ...opts });
@@ -278,7 +305,7 @@ exports.search = onCall({ secrets: [TMDB_KEY] }, async (req) => {
 });
 
 // Poster grid for the "tap 5 to 20 movies you love" picker, optionally narrowed to one genre.
-exports.starter = onCall({ secrets: [TMDB_KEY] }, async (req) => {
+exports.starter = onCall({ secrets: [TMDB_KEY, ANTHROPIC_API_KEY], timeoutSeconds: 120 }, async (req) => {
   const uid = requireUser(req);
   const settings = await db.doc(`users/${uid}`).get();
   const classics = settings.exists && settings.get('includeClassics');
@@ -290,6 +317,14 @@ exports.starter = onCall({ secrets: [TMDB_KEY] }, async (req) => {
   if (genre && !Object.values(GENRE_IDS).includes(genre)) throw new HttpsError('invalid-argument', 'Unknown genre.');
   const t = tmdb();
   const since = classics ? undefined : `${MIN_YEAR}-01-01`;
+  if (theme) {
+    // One curated pool per story type; later pages are empty.
+    if (page > 1) return { results: [] };
+    let pool = [];
+    try { pool = await themePool(uid, theme); } catch (err) { logger.warn('theme pool failed', theme, err.message); }
+    pool = pool.filter((m) => !m.year || m.year >= Number(floor));
+    if (pool.length >= 20) return { results: pool };
+  }
   const kw = theme ? (await themeKeywordIds(t, theme)).join('|') : '';
   if (theme && !kw) return { results: [] };
   const [a, b] = await Promise.all(theme
