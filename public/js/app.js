@@ -41,6 +41,7 @@ const MOODS = [
   ['cozy', 'Cozy', 'Warm and easy', 'linear-gradient(135deg,#fbbf24,#22d3ee)'],
 ];
 const ERAS = [['80s', "'80s"], ['90s', "'90s"], ['00s', "'00s"], ['10s', "'10s"], ['20s', "'20s"]];
+const NUDITY = [['', 'Either way'], ['yes', 'Has nudity'], ['no', 'Leave it out']];
 const DISCOVERY = [['', 'Mix'], ['popular', 'Crowd-pleasers'], ['gems', 'Hidden gems']];
 const MAX_MOODS = 3;
 const RUNTIMES = [[100, 'Under 100 min'], [120, 'Under 2 hrs'], [0, 'Any length']];
@@ -63,7 +64,7 @@ const MAX_REFS = 3;
 // Stremio deep link (stremio-addon-sdk docs/deep-links.md): movie detail by IMDb id, else a search.
 const stremioUrl = (m) => (m.imdbId ? `stremio:///detail/movie/${m.imdbId}/${m.imdbId}` : `stremio:///search?search=${encodeURIComponent(m.title)}`);
 const googleUrl = (m) => `https://www.google.com/search?q=${encodeURIComponent(`${m.title} ${m.year || ''} movie`)}`;
-const freshTonight = () => ({ moods: [], genres: [], themes: [], refs: [], eras: [], discovery: '', maxRuntime: 0, who: [], useServices: true, savedId: null });
+const freshTonight = () => ({ nudity: '', moods: [], genres: [], themes: [], refs: [], eras: [], discovery: '', maxRuntime: 0, who: [], useServices: true, savedId: null });
 
 const state = {
   settings: {},
@@ -1016,19 +1017,20 @@ function formula(t) {
     t.eras.length ? t.eras.map((e) => (e === 'classic' ? 'pre-\u201980' : `\u2019${e}`)).join('/') : '',
     t.maxRuntime ? `< ${t.maxRuntime} min` : '',
     t.discovery === 'gems' ? 'hidden gems' : t.discovery === 'popular' ? 'crowd-pleasers' : '',
+    t.nudity === 'yes' ? 'has nudity' : t.nudity === 'no' ? 'no nudity' : '',
   ].filter(Boolean).map((x) => `<span class="f soft">${x}</span>`);
   return [...parts, ...extra].join('<b class="plus">+</b>');
 }
 const searchSummary = (s) => [...s.moods.map((k) => MOODS.find((m) => m[0] === k)?.[1]), ...s.genres.map(gLabel), ...(s.themes || []).map(themeLabel), ...s.refs.map((r) => `like ${r.title}`)].filter(Boolean).join(' + ') || 'Anything good';
-const SEARCH_FIELDS = ['moods', 'genres', 'themes', 'refs', 'eras', 'discovery', 'maxRuntime', 'useServices'];
+const SEARCH_FIELDS = ['moods', 'genres', 'themes', 'refs', 'eras', 'discovery', 'nudity', 'maxRuntime', 'useServices'];
 // Firestore hands maps back with sorted keys, so compare with a key-order-proof stringify.
 const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort()) : x));
-const blank = (v) => (v == null || (Array.isArray(v) && !v.length) ? null : v); // older saved searches have no themes
+const blank = (v) => (v == null || v === '' || (Array.isArray(v) && !v.length) ? null : v); // older saved searches have no themes
 const sameSearch = (a, b) => SEARCH_FIELDS.every((k) => canon(blank(a[k])) === canon(blank(b[k])));
 
 // Tonight: build an "I'm in this kind of mood" search, save it, rerun it.
 function tonightParams(t) {
-  return { personIds: t.who, moods: t.moods, genres: t.genres, themes: t.themes || [], refs: t.refs.map((r) => ({ id: r.id, title: r.title, year: r.year })), eras: t.eras, discovery: t.discovery || null, maxRuntime: t.maxRuntime || null, useServices: t.useServices };
+  return { personIds: t.who, moods: t.moods, genres: t.genres, themes: t.themes || [], refs: t.refs.map((r) => ({ id: r.id, title: r.title, year: r.year })), eras: t.eras, discovery: t.discovery || null, nudity: t.nudity || null, maxRuntime: t.maxRuntime || null, useServices: t.useServices };
 }
 // ---------- Face-off: pick a genre, then ten rounds of this-or-that ----------
 const DUEL_ROUNDS = 10;
@@ -1245,13 +1247,15 @@ function viewTonight() {
     ${themeChips(t.themes || [])}
     <div class="label">Like these <span class="hint-inline">feel, not plot</span></div>
     ${refPicker(t.refs)}
-    <details class="more" ${state.tonightMore ? 'open' : ''}><summary>Era, length, streaming</summary>
+    <details class="more" ${state.tonightMore ? 'open' : ''}><summary>More filters <small class="muted">era, length, nudity, streaming</small></summary>
       <div class="label">Era</div>
       <div class="chips">${eras.map(([k, v]) => `<button class="chip ${t.eras.includes(k) ? 'on' : ''}" data-era="${k}">${v}</button>`).join('')}</div>
       <div class="label">Familiar or fresh</div>
       <div class="seg">${DISCOVERY.map(([k, v]) => `<button class="${t.discovery === k ? 'on' : ''}" data-disc="${k}">${v}</button>`).join('')}</div>
       <div class="label">Length</div>
       <div class="seg">${RUNTIMES.map(([k, v]) => `<button class="${t.maxRuntime === k ? 'on' : ''}" data-rt="${k}">${v}</button>`).join('')}</div>
+      <div class="label">Nudity</div>
+      <div class="seg">${NUDITY.map(([k, v]) => `<button class="${(t.nudity || '') === k ? 'on' : ''}" data-nud="${k}">${v}</button>`).join('')}</div>
       <div class="label">Streaming</div>
       ${services.length ? `<label class="toggle"><input type="checkbox" id="t-svc" ${t.useServices ? 'checked' : ''}><span></span>Only ${services.length <= 3 ? esc(services.join(', ')) : `my ${services.length} services`}</label> <button class="link small" id="to-settings">Change</button>`
         : `<button class="btn ghost" id="to-settings">Choose your services</button>`}
@@ -1337,6 +1341,8 @@ function bindTonight(root) {
     if (er) { const k = er.dataset.era; t.eras = t.eras.includes(k) ? t.eras.filter((x) => x !== k) : [...t.eras, k]; render(); return; }
     const di = e.target.closest('[data-disc]');
     if (di) { t.discovery = di.dataset.disc; render(); return; }
+    const nu = e.target.closest('[data-nud]');
+    if (nu) { t.nudity = nu.dataset.nud; render(); return; }
     const r = e.target.closest('[data-rt]');
     if (r) { t.maxRuntime = Number(r.dataset.rt); render(); return; }
     base(e);

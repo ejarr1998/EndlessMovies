@@ -183,7 +183,7 @@ function wantsLines(w, who) {
   return out;
 }
 
-function recommendPrompt({ people, count, moods = [], genres = [], themes = [], refs = [], duel = [], eras = [], discovery, maxRuntime, minYear, services, exclude }) {
+function recommendPrompt({ nudity = null, people, count, moods = [], genres = [], themes = [], refs = [], duel = [], eras = [], discovery, maxRuntime, minYear, services, exclude }) {
   const together = people.length > 1;
   const constraints = [];
   if (moods.length) constraints.push(`Tonight's mood: ${moods.map((m) => MOODS[m]).join(' AND ')}. Every pick must satisfy ALL of these at once while still matching the fingerprint.`);
@@ -195,6 +195,8 @@ function recommendPrompt({ people, count, moods = [], genres = [], themes = [], 
   if (together && people.some((p) => p.wants)) constraints.push('Each person filled in their own choices separately. Find picks that honor both sets of choices at once; when they conflict, find the movie that bridges them and say how in for_each.');
   if (eras.length) constraints.push(`Only movies released in: ${eras.map((e) => `${ERAS[e][0]}-${ERAS[e][1]}`).join(' or ')}.`);
   if (discovery && DISCOVERY[discovery]) constraints.push(DISCOVERY[discovery]);
+  if (nudity === 'yes') constraints.push('Content filter: only mainstream theatrical films that contain on-screen nudity (as listed in parental guides). Only include a film if you are confident it does.');
+  if (nudity === 'no') constraints.push('Content filter: leave out any film with on-screen nudity (as listed in parental guides). When unsure about a film, leave it out.');
   if (maxRuntime) constraints.push(`Runtime must be ${maxRuntime} minutes or less.`);
   if (minYear) constraints.push(`Only movies released in ${minYear} or later.`);
   if (services && services.length) constraints.push(`Strongly prefer movies currently streaming in the US on: ${services.join(', ')}. Availability is verified afterwards, so suggest extra options.`);

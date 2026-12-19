@@ -419,6 +419,7 @@ async function runRecommend(uid, { people, data, region, myServices, serviceName
   const themes = cleanThemes(data.themes);
   const eras = (Array.isArray(data.eras) ? data.eras : []).filter((e) => P.ERAS[e]);
   const discovery = P.DISCOVERY[data.discovery] ? data.discovery : null;
+  const nudity = data.nudity === 'yes' || data.nudity === 'no' ? data.nudity : null;
   const maxRuntime = Number(data.maxRuntime) > 0 ? Number(data.maxRuntime) : null;
   const useServices = !!data.useServices && myServices.length > 0;
   const refs = await loadRefs(uid, data.refs);
@@ -439,7 +440,7 @@ async function runRecommend(uid, { people, data, region, myServices, serviceName
   const minYear = includeClassics ? null : MIN_YEAR;
   const count = tonight ? 18 : 14;
   const { system, user } = P.recommendPrompt({
-    people, count, moods, genres, themes, refs, duel, eras, discovery, maxRuntime,
+    nudity, people, count, moods, genres, themes, refs, duel, eras, discovery, maxRuntime,
     minYear: eras.includes('classic') ? null : minYear,
     services: useServices ? serviceNames : [],
     exclude: [...new Set(excludeTitles)],
