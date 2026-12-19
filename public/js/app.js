@@ -48,7 +48,13 @@ const GENRE_LIST = [[28, 'Action'], [35, 'Comedy'], [18, 'Drama'], [53, 'Thrille
 const gLabel = (n) => (n === 'Science Fiction' ? 'Sci-Fi' : n);
 const MAX_GENRES = 3;
 // Specific story types, finer than genres. Keys match the server's THEMES.
-const THEMES = [['proving', 'Proving ground'], ['rivals', 'Head to head'], ['bromance', 'Bromance'], ['revenge', 'Revenge'], ['heist', 'Heist'], ['underdog', 'Underdog'], ['con', 'Con game'], ['catmouse', 'Cat and mouse'], ['twist', 'Big twist'], ['bleak', 'Unhappy ending'], ['survival', 'Survival'], ['oneplace', 'One location'], ['timeloop', 'Time loop'], ['roadtrip', 'Road trip'], ['family', 'Found family'], ['coming', 'Coming of age'], ['outofwater', 'Fish out of water'], ['corruption', 'Power and corruption'], ['whodunit', 'Whodunit'], ['onrun', 'On the run'], ['obsession', 'Obsession']];
+const THEMES = [
+  ['proving', 'Proving ground', 'Story shape'], ['rivals', 'Head to head', 'Story shape'], ['ticking', 'Ticking clock', 'Story shape'], ['onenight', 'One crazy night', 'Story shape'], ['plan', 'The big plan', 'Story shape'],
+  ['revenge', 'Revenge', 'Story shape'], ['underdog', 'Underdog rising', 'Story shape'], ['outofwater', 'Fish out of water', 'Story shape'], ['trapped', 'Trapped together', 'Story shape'], ['catmouse', 'Cat and mouse', 'Story shape'],
+  ['bromance', 'Bromance', 'People'], ['duo', 'Unlikely duo', 'People'], ['family', 'Found family', 'People'], ['mentor', 'Mentor and rookie', 'People'], ['genius', 'Genius at work', 'People'],
+  ['bleak', 'Unhappy ending', 'How it leaves you'], ['bittersweet', 'Bittersweet', 'How it leaves you'], ['twist', 'Twist you didn\u2019t see', 'How it leaves you'], ['feelgood', 'Feel-good guaranteed', 'How it leaves you'], ['think', 'Makes you think', 'How it leaves you'],
+];
+const THEME_GROUPS = [...new Set(THEMES.map((t) => t[2]))];
 const themeLabel = (k) => (THEMES.find(([x]) => x === k) || [, k])[1];
 const MAX_THEMES = 3;
 const MAX_REFS = 3;
@@ -928,7 +934,7 @@ function moodGrid(sel) {
   return `<div class="mood-grid">${MOODS.map(([k, v, sub, g]) => `<button class="mood ${sel.includes(k) ? 'on' : ''}" data-mood="${k}" style="--g:${g}"><span>${v}</span>${sel.includes(k) ? `<i class="ord">${sel.indexOf(k) + 1}</i>` : ''}</button>`).join('')}</div>`;
 }
 function themeChips(sel) {
-  return `<div class="chips">${THEMES.map(([k, n]) => `<button class="chip ${sel.includes(k) ? 'on' : ''}" data-tth="${k}">${n}</button>`).join('')}</div>`;
+  return THEME_GROUPS.map((grp) => `<div class="sublabel">${grp}</div><div class="chips">${THEMES.filter((t) => t[2] === grp).map(([k, n]) => `<button class="chip ${sel.includes(k) ? 'on' : ''}" data-tth="${k}">${n}</button>`).join('')}</div>`).join('');
 }
 function genreChips(sel) {
   return `<div class="chips">${GENRE_LIST.map(([, n]) => `<button class="chip ${sel.includes(n) ? 'on' : ''}" data-tg="${esc(n)}">${gLabel(n)}</button>`).join('')}</div>`;
@@ -1142,8 +1148,8 @@ function viewDuel() {
     <header class="section-head reveal"><h1>Face<em>-off</em></h1><p>Pick a genre or a story type. Choose between two movies, ten times. We\u2019ll read the pattern.</p></header>
     <div class="label">Genre</div>
     <div class="duel-genres">${DUEL_GENRES.map(([id, name, a, b], i) => `<button class="dg ${id ? '' : 'wide'}" data-dg="${id}" style="--a:${a};--b:${b};--i:${i}"><span>${name}</span>${id ? '' : '<small>Any genre</small>'}</button>`).join('')}</div>
-    <div class="label">Or get specific</div>
-    <div class="duel-themes">${THEMES.map(([k, n], i) => `<button class="dt" data-dth="${k}" style="--i:${i}">${n}</button>`).join('')}</div>
+    ${THEME_GROUPS.map((grp) => `<div class="label">${grp}</div>
+    <div class="duel-themes">${THEMES.filter((t) => t[2] === grp).map(([k, n], i) => `<button class="dt" data-dth="${k}" style="--i:${i}">${n}</button>`).join('')}</div>`).join('')}
   </section>`;
 }
 
@@ -1223,7 +1229,7 @@ function viewTonight() {
     ${moodGrid(t.moods)}
     <div class="label">Genre <span class="hint-inline">optional</span></div>
     ${genreChips(t.genres)}
-    <div class="label">Story <span class="hint-inline">get specific</span></div>
+    <div class="label">Get specific <span class="hint-inline">up to 3</span></div>
     ${themeChips(t.themes || [])}
     <div class="label">Like these <span class="hint-inline">feel, not plot</span></div>
     ${refPicker(t.refs)}
