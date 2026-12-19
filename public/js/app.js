@@ -84,6 +84,7 @@ const state = {
   building: new Set(), // person ids whose fingerprint is being rebuilt
   discoverView: 'picks', // 'picks' | 'later'
   tonightView: 'build', // 'build' | 'results'
+  useTaste: localStorage.getItem('kindred.useTaste') !== '0', // let Tonight and Face-off lean on your taste
 };
 
 // Recommendations survive a refresh: they're kept on this device until replaced.
@@ -96,6 +97,19 @@ try {
   const tn = JSON.parse(localStorage.getItem('kindred.tonightState') || 'null');
   if (tn && tn.tonight && typeof tn.tonight === 'object') { state.tonight = { ...freshTonight(), ...tn.tonight }; state.tonightView = tn.view === 'results' ? 'results' : 'build'; }
 } catch { /* ignore */ }
+// "Use my taste" switch shared by Tonight and Face-off. Shown only when someone has a fingerprint to use.
+function tasteToggle(ids) {
+  const who = ids.map(personById).filter((p) => p?.fingerprint);
+  if (!who.length) return '';
+  const name = who.length === 1 ? who[0].fingerprint.name || 'your taste' : 'your tastes';
+  return `<label class="taste-toggle ${state.useTaste ? 'on' : ''}"><span><b>Use my taste</b><small>${state.useTaste ? `Blending in \u201c${esc(name)}\u201d` : 'Only this search\u2019s choices'}</small></span><input type="checkbox" data-usetaste ${state.useTaste ? 'checked' : ''}><i></i></label>`;
+}
+document.addEventListener('change', (e) => {
+  if (!e.target.matches('[data-usetaste]')) return;
+  state.useTaste = e.target.checked;
+  localStorage.setItem('kindred.useTaste', state.useTaste ? '1' : '0');
+  render();
+});
 function persistTonight() {
   try { localStorage.setItem('kindred.tonightState', JSON.stringify({ tonight: state.tonight, view: state.tonightView })); } catch { /* not critical */ }
 }
@@ -541,12 +555,31 @@ function bindTaste(root, p) {
     const trait = t.closest('[data-trait]');
     if (trait) openTraitSheet(p, Number(trait.dataset.trait));
     if (t.closest('#add-trait')) openAddTraitSheet(p);
+    if (t.closest('#start-over')) openStartOver(p);
   };
   if (!p.fingerprint && !state.building.has(p.id)) rebuildFingerprint(p);
   // Fingerprints from before style names existed get one quiet upgrade.
   else if (p.fingerprint && !p.fingerprint.name && !state.building.has(p.id) && !upgraded.has(p.id)) { upgraded.add(p.id); rebuildFingerprint(p, 'silent'); }
   // A page refresh mid-build loses the in-flight call; the decoder still needs its progress feed.
   if (state.building.has(p.id) && !decodeWatchers[p.id]) watchDecoding(p);
+}
+
+function openStartOver(p) {
+  openSheet(`
+    <h2 class="sheet-title">Start over?</h2>
+    <p class="muted">This clears ${esc(p.name)}\u2019s ${p.favorites.length} favorites and taste so you can pick fresh. Watch later and saved searches stay.</p>
+    <div class="row gap top"><button class="btn ghost flex" data-close>Cancel</button><button class="btn flex" id="so-go">Clear and pick again</button></div>`, (root) => {
+    $('#so-go', root).onclick = async () => {
+      $('#so-go', root).disabled = true;
+      await F.updateDoc(personRef(p.id), { favorites: [], fingerprint: F.deleteField(), fingerprintHash: F.deleteField(), removedTraits: [], shown: {} });
+      for (const k of Object.keys(state.recs)) if (k.includes(p.id)) delete state.recs[k];
+      persistRecs();
+      closeSheet();
+      state.pickerOpen = true;
+      transition(() => { render(); window.scrollTo({ top: 0 }); });
+      toast('Cleared. Pick your favorites.');
+    };
+  });
 }
 
 function bindPicker(root, p) {
@@ -689,7 +722,7 @@ function viewTaste(p) {
     ${fp.coincidences?.length ? `<div class="not-row"><span>Not about</span>${fp.coincidences.slice(0, 4).map((x) => `<s>${esc(x)}</s>`).join('')}</div>` : ''}
     ${fp.avoid?.length ? `<div class="not-row"><span>Steering clear</span>${fp.avoid.slice(0, 4).map((x) => `<i>${esc(x)}</i>`).join('')}</div>` : ''}
 
-    <div class="rail-head"><h3>Built from</h3><button class="link" id="add-favs">Edit ${p.favorites.length}/${MAX_FAVS}</button></div>
+    <div class="rail-head"><h3>Built from <span>${p.favorites.length}/${MAX_FAVS}</span></h3><span class="rh-acts"><button class="link" id="add-favs">Edit</button><button class="link muted-link" id="start-over">Start over</button></span></div>
     <div class="rail th-favs">${p.favorites.map((f, i) => `
       <button class="tile" data-fav="${f.id}" style="animation-delay:${Math.min(i, 20) * 30}ms">
         <span class="tile-art">${f.poster ? `<img src="${f.poster}" alt="" loading="lazy">` : `<span class="noimg">${esc(f.title)}</span>`}${f.note ? '<span class="note-dot" title="You added a note">✎</span>' : ''}</span>
@@ -1116,7 +1149,7 @@ const sameSearch = (a, b) => SEARCH_FIELDS.every((k) => canon(blank(a[k])) === c
 
 // Tonight: build an "I'm in this kind of mood" search, save it, rerun it.
 function tonightParams(t) {
-  return { personIds: t.who, moods: t.moods, genres: t.genres, themes: t.themes || [], refs: t.refs.map((r) => ({ id: r.id, title: r.title, year: r.year })), eras: t.eras, discovery: t.discovery || null, maxRuntime: t.maxRuntime || null, useServices: t.useServices };
+  return { useTaste: state.useTaste, personIds: t.who, moods: t.moods, genres: t.genres, themes: t.themes || [], refs: t.refs.map((r) => ({ id: r.id, title: r.title, year: r.year })), eras: t.eras, discovery: t.discovery || null, maxRuntime: t.maxRuntime || null, useServices: t.useServices };
 }
 // ---------- Face-off: pick a genre, then ten rounds of this-or-that ----------
 const DUEL_ROUNDS = 10;
@@ -1199,7 +1232,7 @@ function duelSkip() {
 function finishDuel() {
   const d = state.duel;
   const p = active();
-  const params = { personIds: [p.id], duel: d.choices.map(({ win, lose }) => ({ win: { id: win.id, title: win.title, year: win.year }, lose: { id: lose.id, title: lose.title, year: lose.year } })) };
+  const params = { useTaste: state.useTaste, personIds: [p.id], duel: d.choices.map(({ win, lose }) => ({ win: { id: win.id, title: win.title, year: win.year }, lose: { id: lose.id, title: lose.title, year: lose.year } })) };
   const g = DUEL_GENRES.find(([id]) => id === d.genre);
   if (d.theme) params.themes = [d.theme];
   else if (d.genre && g) params.genres = [GENRE_LIST.find(([id]) => id === d.genre)[1]];
@@ -1246,6 +1279,7 @@ function viewDuel() {
   }
   return `<section class="duel-pick">
     <header class="section-head reveal"><h1>Face<em>-off</em></h1><p>Pick a genre or a story type. Choose between two movies, ten times. We\u2019ll read the pattern.</p></header>
+    ${tasteToggle([active()?.id].filter(Boolean))}
     <div class="label">Genre</div>
     <div class="duel-genres">${DUEL_GENRES.map(([id, name, a, b], i) => `<button class="dg ${id ? '' : 'wide'}" data-dg="${id}" style="--a:${a};--b:${b};--i:${i}"><span>${name}</span>${id ? '' : '<small>Any genre</small>'}</button>`).join('')}</div>
     ${THEME_GROUPS.map((grp) => `<div class="label">${grp}</div>
@@ -1344,7 +1378,7 @@ function viewTonight() {
     </section>`;
   }
   const hasInput = t.moods.length || t.genres.length || (t.themes || []).length || t.refs.length;
-  const allReady = t.who.length && (hasInput || t.who.map(personById).some((p) => p.fingerprint));
+  const allReady = t.who.length && (hasInput || (state.useTaste && t.who.map(personById).some((p) => p.fingerprint)));
   const rows = [
     state.people.length > 1 && ['who', 'Watching', pillList(t.who.map((id) => personById(id)?.name).filter(Boolean), 'Pick who\u2019s watching')],
     ['mood', 'Mood', pillList(t.moods.map(moodLabel), 'Any mood')],
@@ -1356,6 +1390,7 @@ function viewTonight() {
   return `
   <section class="tonight">
     <header class="page-head"><h1>Tonight</h1><p>Start from a vibe or build your own.</p></header>
+    ${tasteToggle(t.who)}
     ${searches.length ? `<div class="saved-pills">${searches.map((s) => `<span class="sp ${t.savedId === s.id ? 'on' : ''}"><button data-saved="${s.id}">\u2605 ${esc(s.name)}</button>${t.savedId === s.id ? `<button class="x" data-delsaved="${s.id}" aria-label="Delete ${esc(s.name)}">\u00d7</button>` : ''}</span>`).join('')}</div>` : ''}
     <div class="vibes" role="list">${VIBES.map(([name, sub, , posters], i) => `
       <button class="vibe" data-vibe="${i}" role="listitem" style="--i:${i}">

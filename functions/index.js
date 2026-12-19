@@ -534,7 +534,12 @@ exports.recommend = onCall(withSecrets(), async (req) => {
   if (!ids.length) throw new HttpsError('invalid-argument', 'Pick who is watching.');
   const userSnap = await db.doc(`users/${uid}`).get();
   const people = [];
-  for (const pid of ids) people.push(await maybeFingerprint(uid, await loadPerson(uid, pid)));
+  // useTaste:false leaves the taste fingerprint and favorites out, so only this search's choices count.
+  const useTaste = data.useTaste !== false;
+  for (const pid of ids) {
+    const person = await loadPerson(uid, pid);
+    people.push(useTaste ? await maybeFingerprint(uid, person) : { ...person.data, fingerprint: null, favorites: [] });
+  }
   const d = req.data || {};
   const hasInput = ['moods', 'genres', 'themes', 'refs', 'duel'].some((k) => Array.isArray(d[k]) && d[k].length);
   if (!hasInput && people.every((p) => !p.fingerprint)) throw new HttpsError('failed-precondition', 'Pick a mood, genre or movie first.');
