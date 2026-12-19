@@ -901,3 +901,4 @@ a.btn:not(.ghost) { color: #07080f; }
 .actor-chip .ph i { font-style: normal; color: var(--muted); }
 .actor-chip em { font-style: normal; color: var(--muted); }
 .ac-row .face { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; object-position: center 15%; aspect-ratio: auto; }
+.taste-toggle { position: relative; } .taste-toggle input { width: 1px; height: 1px; left: 0; top: 0; } html, body { overflow-x: clip; }
