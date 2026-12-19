@@ -384,6 +384,19 @@ exports.credits = onCall({ secrets: [TMDB_KEY] }, async (req) => {
   return { cast, ...extra };
 });
 
+// Actor search for the "Starring" picker.
+exports.actors = onCall({ secrets: [TMDB_KEY] }, async (req) => {
+  requireUser(req);
+  const q = String((req.data && req.data.q) || '').trim().slice(0, 60);
+  if (q.length < 2) return { results: [] };
+  const res = await tmdb().get('/search/person', { query: q, include_adult: false });
+  const results = (res.results || [])
+    .filter((p) => p.known_for_department === 'Acting')
+    .slice(0, 8)
+    .map((p) => ({ id: p.id, name: p.name, photo: p.profile_path ? `https://image.tmdb.org/t/p/w185${p.profile_path}` : null, known: (p.known_for || []).map((m) => m.title || m.name).filter(Boolean).slice(0, 2).join(', ') }));
+  return { results };
+});
+
 exports.providers = onCall({ secrets: [TMDB_KEY] }, async (req) => {
   requireUser(req);
   const region = String((req.data && req.data.region) || 'US').slice(0, 2).toUpperCase();
@@ -434,7 +447,35 @@ const cleanGenres = (v) => (Array.isArray(v) ? v : []).filter((g) => P.GENRES.in
  * Shared recommender for Discover, Tonight and live Together sessions.
  * people: loaded person records (with fingerprints, optionally `wants`).
  */
+/** Chosen actors from the client: up to 10 {id, name}. */
+function cleanActors(list) {
+  return (Array.isArray(list) ? list : []).slice(0, 10)
+    .map((a) => ({ id: Number(a && a.id), name: String((a && a.name) || '').slice(0, 60) }))
+    .filter((a) => Number.isInteger(a.id) && a.id > 0 && a.name);
+}
+
+/** Every feature film the chosen actors acted in, most shared and best known first. TMDB only, no AI. */
+async function actorCandidates(actors, { englishOnly, minYear, excludeIds }) {
+  const t = tmdb();
+  const byId = new Map();
+  await Promise.all(actors.map(async (a) => {
+    const res = await t.get(`/person/${a.id}/movie_credits`).catch(() => ({ cast: [] }));
+    for (const m of res.cast || []) {
+      const year = Number(String(m.release_date || '').slice(0, 4)) || null;
+      if (!year || (m.vote_count || 0) < 150 || excludeIds.has(m.id)) continue;
+      if ((m.genre_ids || []).includes(99) || /^(himself|herself|self)\b/i.test(m.character || '')) continue;
+      if (englishOnly && m.original_language !== 'en') continue;
+      if (minYear && year < minYear) continue;
+      const c = byId.get(m.id) || { id: m.id, title: m.title, year, votes: m.vote_count || 0, actors: [] };
+      if (!c.actors.includes(a.name)) c.actors.push(a.name);
+      byId.set(m.id, c);
+    }
+  }));
+  return [...byId.values()].sort((x, y) => y.actors.length - x.actors.length || y.votes - x.votes).slice(0, 80);
+}
+
 async function runRecommend(uid, { people, data, region, myServices, serviceNames, includeClassics, englishOnly = true, keepAll = false }) {
+  const actors = cleanActors(data.actors);
   const moods = cleanMoods(data.moods || (data.mood ? [data.mood] : []));
   const genres = cleanGenres(data.genres);
   const themes = cleanThemes(data.themes);
@@ -446,7 +487,7 @@ async function runRecommend(uid, { people, data, region, myServices, serviceName
   const refs = await loadRefs(uid, data.refs);
   const duel = cleanDuel(data.duel);
   const wantGenres = new Set([...genres, ...people.flatMap((p) => (p.wants && p.wants.genres) || [])]);
-  const tonight = !!(duel.length || themes.length || moods.length || genres.length || refs.length || eras.length || discovery || maxRuntime || useServices || people.some((p) => p.wants));
+  const tonight = !!(actors.length || duel.length || themes.length || moods.length || genres.length || refs.length || eras.length || discovery || maxRuntime || useServices || people.some((p) => p.wants));
 
   const excludeIds = new Set((Array.isArray(data.exclude) ? data.exclude : []).map(Number));
   const excludeTitles = [];
@@ -466,9 +507,14 @@ async function runRecommend(uid, { people, data, region, myServices, serviceName
   for (const t of (Array.isArray(data.excludeTitles) ? data.excludeTitles : []).slice(0, 60)) excludeTitles.push(String(t).slice(0, 80));
 
   const minYear = includeClassics ? null : MIN_YEAR;
-  const count = tonight ? 16 : 15; // 10 are shown; the rest cover picks that fail verification or were shown recently
+  const actorVibe = actors.length > 0 && data.actorMode === 'vibe';
+  const cast = actors.length && !actorVibe ? await actorCandidates(actors, { englishOnly, minYear: eras.includes('classic') ? null : minYear, excludeIds }) : null;
+  if (cast && !cast.length) throw new HttpsError('not-found', 'No matching movies with those actors. Try other actors or fewer filters.');
+  const castByTitle = cast && new Map(cast.map((c) => [normTitle(c.title), c]));
+  let count = tonight ? 16 : 15;
+  if (cast) count = Math.min(count, cast.length); // 10 are shown; the rest cover picks that fail verification or were shown recently
   const { system, user } = P.recommendPrompt({
-    nudity, englishOnly, people, count, moods, genres, themes, refs, duel, eras, discovery, maxRuntime,
+    nudity, englishOnly, people, count, actors, cast, actorVibe, moods, genres, themes, refs, duel, eras, discovery, maxRuntime,
     minYear: eras.includes('classic') ? null : minYear,
     services: useServices ? serviceNames : [],
     exclude: [...new Set(excludeTitles)],
@@ -479,6 +525,10 @@ async function runRecommend(uid, { people, data, region, myServices, serviceName
 
   const verified = await mapLimit(picks, 6, async (pick) => {
     try {
+      if (cast) {
+        const c = castByTitle.get(normTitle(pick.title));
+        return c ? { ...pick, movie: await getDetail(c.id, region) } : null;
+      }
       const d = await verifyPick(pick, region, englishOnly);
       return d ? { ...pick, movie: d } : null;
     } catch (err) {
@@ -550,7 +600,7 @@ exports.recommend = onCall(withSecrets(), async (req) => {
     people.push(useTaste ? await maybeFingerprint(uid, person) : { ...person.data, fingerprint: null, favorites: [] });
   }
   const d = req.data || {};
-  const hasInput = ['moods', 'genres', 'themes', 'refs', 'duel'].some((k) => Array.isArray(d[k]) && d[k].length);
+  const hasInput = ['actors', 'moods', 'genres', 'themes', 'refs', 'duel'].some((k) => Array.isArray(d[k]) && d[k].length);
   if (!hasInput && people.every((p) => !p.fingerprint)) throw new HttpsError('failed-precondition', 'Pick a mood, genre or movie first.');
   const picks = await runRecommend(uid, {
     people, data,

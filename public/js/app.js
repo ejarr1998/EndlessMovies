@@ -63,7 +63,7 @@ const MAX_REFS = 3;
 // Stremio deep link (stremio-addon-sdk docs/deep-links.md): movie detail by IMDb id, else a search.
 const stremioUrl = (m) => (m.imdbId ? `stremio:///detail/movie/${m.imdbId}/${m.imdbId}` : `stremio:///search?search=${encodeURIComponent(m.title)}`);
 const googleUrl = (m) => `https://www.google.com/search?q=${encodeURIComponent(`${m.title} ${m.year || ''} movie`)}`;
-const freshTonight = () => ({ nudity: '', moods: [], genres: [], themes: [], refs: [], eras: [], discovery: '', maxRuntime: 0, who: [], useServices: true, savedId: null });
+const freshTonight = () => ({ actors: [], actorMode: 'in', nudity: '', moods: [], genres: [], themes: [], refs: [], eras: [], discovery: '', maxRuntime: 0, who: [], useServices: true, savedId: null });
 
 const state = {
   settings: {},
@@ -1141,6 +1141,53 @@ function toggleIn(list, k, max, what) {
   return [...list, k];
 }
 /** Wires mood cards, genre chips and the reference search inside root to get()/set(patch). */
+const MAX_ACTORS = 10;
+const actorCache = new Map();
+function searchActors(term) {
+  const k = term.toLowerCase();
+  if (!actorCache.has(k)) actorCache.set(k, call('actors', { q: term }).then((r) => r.results).catch((e) => { actorCache.delete(k); throw e; }));
+  return actorCache.get(k);
+}
+function actorPicker(actors) {
+  return `<div class="refs" data-actors>
+    ${actors.length ? `<div class="actor-chips">${actors.map((a) => `<button class="actor-chip" data-unactor="${a.id}" aria-label="Remove ${esc(a.name)}"><span class="ph">${a.photo ? `<img src="${a.photo}" alt="">` : `<i>${esc(a.name[0] || '')}</i>`}</span><b>${esc(a.name)}</b><em>\u00d7</em></button>`).join('')}</div>` : ''}
+    ${actors.length < MAX_ACTORS ? `<div class="search"><input type="search" data-actq placeholder="${actors.length ? 'Add another actor' : 'Search an actor'}" autocomplete="off" enterkeyhint="search"><div class="ac" data-actac hidden></div></div>` : ''}
+  </div>`;
+}
+function bindActors(root, get, set) {
+  const q = $('[data-actq]', root);
+  const ac = $('[data-actac]', root);
+  if (q) {
+    q.addEventListener('input', debounce(async () => {
+      const term = q.value.trim();
+      if (term.length < 2) { ac.hidden = true; return; }
+      try {
+        const results = await searchActors(term);
+        if (q.value.trim() !== term) return;
+        ac.innerHTML = results.length ? results.map((a) => `
+          <button class="ac-row" data-pickactor='${esc(JSON.stringify(a))}'>
+            ${a.photo ? `<img class="face" src="${a.photo}" alt="">` : '<span class="noimg face"></span>'}
+            <span><b>${esc(a.name)}</b> <small>${esc(a.known || '')}</small></span><span class="add">+</span>
+          </button>`).join('') : '<div class="muted pad">No matches</div>';
+        ac.hidden = false;
+      } catch (err) { toast(friendlyError(err)); }
+    }, 220));
+  }
+  return (e) => {
+    const un = e.target.closest('[data-unactor]');
+    if (un) { set({ actors: (get().actors || []).filter((a) => a.id !== Number(un.dataset.unactor)) }); return true; }
+    const pa = e.target.closest('[data-pickactor]');
+    if (pa) {
+      const a = JSON.parse(pa.dataset.pickactor);
+      const list = get().actors || [];
+      if (ac) ac.hidden = true;
+      if (q) { q.value = ''; q.blur(); }
+      if (!list.some((x) => x.id === a.id)) set({ actors: [...list, a].slice(0, MAX_ACTORS) });
+      return true;
+    }
+    return false;
+  };
+}
 function bindPickers(root, get, set) {
   const box = $('[data-refs]', root);
   const q = box && $('[data-refq]', box);
@@ -1196,8 +1243,8 @@ function formula(t) {
   ].filter(Boolean).map((x) => `<span class="f soft">${x}</span>`);
   return [...parts, ...extra].join('<b class="plus">+</b>');
 }
-const searchSummary = (s) => [...s.moods.map((k) => MOODS.find((m) => m[0] === k)?.[1]), ...s.genres.map(gLabel), ...(s.themes || []).map(themeLabel), ...s.refs.map((r) => `like ${r.title}`)].filter(Boolean).join(' + ') || 'Anything good';
-const SEARCH_FIELDS = ['moods', 'genres', 'themes', 'refs', 'eras', 'discovery', 'nudity', 'maxRuntime', 'useServices'];
+const searchSummary = (s) => [...s.moods.map((k) => MOODS.find((m) => m[0] === k)?.[1]), ...s.genres.map(gLabel), ...(s.themes || []).map(themeLabel), ...s.refs.map((r) => `like ${r.title}`), ...(s.actors || []).map((a) => a.name)].filter(Boolean).join(' + ') || 'Anything good';
+const SEARCH_FIELDS = ['actors', 'actorMode', 'moods', 'genres', 'themes', 'refs', 'eras', 'discovery', 'nudity', 'maxRuntime', 'useServices'];
 // Firestore hands maps back with sorted keys, so compare with a key-order-proof stringify.
 const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort()) : x));
 const blank = (v) => (v == null || v === '' || (Array.isArray(v) && !v.length) ? null : v); // older saved searches have no themes
@@ -1205,7 +1252,7 @@ const sameSearch = (a, b) => SEARCH_FIELDS.every((k) => canon(blank(a[k])) === c
 
 // Tonight: build an "I'm in this kind of mood" search, save it, rerun it.
 function tonightParams(t) {
-  return { useTaste: state.useTaste, personIds: t.who, moods: t.moods, genres: t.genres, themes: t.themes || [], refs: t.refs.map((r) => ({ id: r.id, title: r.title, year: r.year })), eras: t.eras, discovery: t.discovery || null, maxRuntime: t.maxRuntime || null, useServices: t.useServices };
+  return { useTaste: state.useTaste, personIds: t.who, moods: t.moods, genres: t.genres, themes: t.themes || [], refs: t.refs.map((r) => ({ id: r.id, title: r.title, year: r.year })), actors: (t.actors || []).map((a) => ({ id: a.id, name: a.name })), actorMode: (t.actors || []).length ? t.actorMode || 'in' : null, eras: t.eras, discovery: t.discovery || null, maxRuntime: t.maxRuntime || null, useServices: t.useServices };
 }
 // ---------- Face-off: pick a genre, then ten rounds of this-or-that ----------
 const DUEL_ROUNDS = 10;
@@ -1433,7 +1480,7 @@ function viewTonight() {
       ${recList(key, params, '', { railTitle: 'More for this mood' })}
     </section>`;
   }
-  const hasInput = t.moods.length || t.genres.length || (t.themes || []).length || t.refs.length;
+  const hasInput = t.moods.length || t.genres.length || (t.themes || []).length || t.refs.length || (t.actors || []).length;
   const allReady = t.who.length && (hasInput || (state.useTaste && t.who.map(personById).some((p) => p.fingerprint)));
   const rows = [
     state.people.length > 1 && ['who', 'Watching', pillList(t.who.map((id) => personById(id)?.name).filter(Boolean), 'Pick who\u2019s watching')],
@@ -1441,6 +1488,7 @@ function viewTonight() {
     ['genre', 'Genre', pillList(t.genres.map(gLabel), 'Any genre')],
     ['story', 'Story', pillList((t.themes || []).map(themeLabel), 'Revenge, heists, bromance\u2026')],
     ['refs', 'Like these', pillList(t.refs.map((r) => r.title), 'Add a movie')],
+    ['actors', 'Actors', pillList((t.actors || []).length ? [...t.actors.map((a) => a.name), t.actorMode === 'vibe' ? 'their vibe' : 'in it'] : [], 'Pick actors')],
     ['filters', 'Filters', pillList(filterSummary(t), 'Era, length, services')],
   ].filter(Boolean);
   return `
@@ -1462,7 +1510,7 @@ function viewTonight() {
   </section>`;
 }
 
-const SHEET_TITLES = { who: 'Who\u2019s watching', mood: 'Mood', genre: 'Genre', story: 'Get specific', refs: 'Like these', filters: 'Filters' };
+const SHEET_TITLES = { actors: 'Actors', who: 'Who\u2019s watching', mood: 'Mood', genre: 'Genre', story: 'Get specific', refs: 'Like these', filters: 'Filters' };
 function openBuildSheet(kind) {
   const t = state.tonight;
   const eras = state.settings.includeClassics ? [['classic', 'Pre-\u201980'], ...ERAS] : ERAS;
@@ -1473,6 +1521,8 @@ function openBuildSheet(kind) {
     if (kind === 'genre') return `<p class="sheet-sub">Up to ${MAX_GENRES}.</p>${genreChips(t.genres)}`;
     if (kind === 'story') return `<p class="sheet-sub">Up to ${MAX_THEMES}. Mix with any mood or genre.</p>${themeChips(t.themes || [])}`;
     if (kind === 'refs') return `<p class="sheet-sub">Movies with the feel you want tonight. We match the feel, not the plot.</p>${refPicker(t.refs)}`;
+    if (kind === 'actors') return `<div class="seg act-mode">${[['in', 'Movies they\u2019re in'], ['vibe', 'Their vibe']].map(([k, v]) => `<button class="${(t.actorMode || 'in') === k ? 'on' : ''}" data-amode="${k}">${v}</button>`).join('')}</div>
+      <p class="sheet-sub">${(t.actorMode || 'in') === 'vibe' ? 'Movies with the feel of their work, mostly without them.' : 'Only movies they star in, best fit first.'} Up to ${MAX_ACTORS} actors.</p>${actorPicker(t.actors || [])}`;
     return `
       <div class="label">Era</div>
       <div class="chips">${eras.map(([k, v]) => `<button class="chip ${t.eras.includes(k) ? 'on' : ''}" data-era="${k}">${v}</button>`).join('')}</div>
@@ -1488,12 +1538,15 @@ function openBuildSheet(kind) {
     root.innerHTML = `<h2 class="sheet-title">${SHEET_TITLES[kind]}</h2>${body()}<button class="btn big wide sheet-done" data-close>Done</button>`;
     const update = (patch) => { Object.assign(t, patch); render(); draw(root); };
     const picks = bindPickers(root, () => t, update);
+    const actorPicks = bindActors(root, () => t, update);
     root.onclick = (e) => {
-      if (picks(e)) return;
+      if (picks(e) || actorPicks(e)) return;
       const w = e.target.closest('[data-who]');
       if (w) { const id = w.dataset.who; update({ who: t.who.includes(id) ? t.who.filter((x) => x !== id) : [...t.who, id] }); return; }
       const er = e.target.closest('[data-era]');
       if (er) { const k = er.dataset.era; update({ eras: t.eras.includes(k) ? t.eras.filter((x) => x !== k) : [...t.eras, k] }); return; }
+      const am = e.target.closest('[data-amode]');
+      if (am) { update({ actorMode: am.dataset.amode }); return; }
       const di = e.target.closest('[data-disc]');
       if (di) { update({ discovery: di.dataset.disc }); return; }
       const r = e.target.closest('[data-rt]');
@@ -1503,6 +1556,7 @@ function openBuildSheet(kind) {
     const svc = $('#t-svc', root);
     if (svc) svc.onchange = () => update({ useServices: svc.checked });
     if (kind === 'refs') setTimeout(() => $('[data-refq]', root)?.focus(), 350);
+    if (kind === 'actors' && !(t.actors || []).length) setTimeout(() => $('[data-actq]', root)?.focus(), 350);
   };
   openSheet('', draw);
 }

@@ -183,7 +183,7 @@ function wantsLines(w, who) {
   return out;
 }
 
-function recommendPrompt({ englishOnly = false, recentlyShown = [], nudity = null, people, count, moods = [], genres = [], themes = [], refs = [], duel = [], eras = [], discovery, maxRuntime, minYear, services, exclude }) {
+function recommendPrompt({ actors = [], cast = null, actorVibe = false, englishOnly = false, recentlyShown = [], nudity = null, people, count, moods = [], genres = [], themes = [], refs = [], duel = [], eras = [], discovery, maxRuntime, minYear, services, exclude }) {
   const together = people.length > 1;
   const constraints = [];
   if (moods.length) constraints.push(`Tonight's mood: ${moods.map((m) => MOODS[m]).join(' AND ')}. Every pick must satisfy ALL of these at once while still matching the fingerprint.`);
@@ -193,6 +193,8 @@ function recommendPrompt({ englishOnly = false, recentlyShown = [], nudity = nul
   if (duel.length) constraints.push(`They just played a head-to-head game: shown two movies at a time, they picked the one that pulled them in more. Read the pattern in what won and what lost (pacing, tone, scale, structure, how dark or light, how talky or visual), not the plots. Recommend fresh movies that fit the winners' side of that pattern and say in "why" which choices pointed there. Never recommend any of these titles:\n${duel.map((d) => `- chose ${d.win.title} (${d.win.year || '?'}) over ${d.lose.title} (${d.lose.year || '?'})`).join('\n')}`);
   for (const p of people) if (p.wants) constraints.push(...wantsLines(p.wants, `${p.name}'s`));
   if (together && people.some((p) => p.wants)) constraints.push('Each person filled in their own choices separately. Find picks that honor both sets of choices at once; when they conflict, find the movie that bridges them and say how in for_each.');
+  if (cast && cast.length) constraints.push(`They want movies starring: ${actors.map((a) => a.name).join(', ')}. Choose ONLY from this list of their films (title, year, which chosen actors are in it), using the exact title. Favor films with more of the chosen actors together, then the best fit for the rest of this search. Name the actor(s) in "why".\n${cast.map((c) => `- ${c.title} (${c.year}) [${c.actors.join(', ')}]`).join('\n')}`);
+  if (actorVibe && actors.length) constraints.push(`They like the vibe of these actors: ${actors.map((a) => a.name).join(', ')}. Work out what their best-known work shares (the kinds of characters, tone, energy, the films they choose) and recommend movies with that feel. Mostly pick films WITHOUT these actors; at most two may star one of them. Say in "why" which actor's vibe it carries.`);
   if (eras.length) constraints.push(`Only movies released in: ${eras.map((e) => `${ERAS[e][0]}-${ERAS[e][1]}`).join(' or ')}.`);
   if (discovery && DISCOVERY[discovery]) constraints.push(DISCOVERY[discovery]);
   if (nudity === 'yes') constraints.push('Content filter: only mainstream theatrical films that contain on-screen nudity (as listed in parental guides). Only include a film if you are confident it does.');
