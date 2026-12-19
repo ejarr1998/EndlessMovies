@@ -972,7 +972,9 @@ function formula(t) {
 }
 const searchSummary = (s) => [...s.moods.map((k) => MOODS.find((m) => m[0] === k)?.[1]), ...s.genres.map(gLabel), ...s.refs.map((r) => `like ${r.title}`)].filter(Boolean).join(' + ') || 'Anything good';
 const SEARCH_FIELDS = ['moods', 'genres', 'refs', 'eras', 'discovery', 'maxRuntime', 'useServices'];
-const sameSearch = (a, b) => SEARCH_FIELDS.every((k) => JSON.stringify(a[k] ?? null) === JSON.stringify(b[k] ?? null));
+// Firestore hands maps back with sorted keys, so compare with a key-order-proof stringify.
+const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort()) : x));
+const sameSearch = (a, b) => SEARCH_FIELDS.every((k) => canon(a[k] ?? null) === canon(b[k] ?? null));
 
 // Tonight: build an "I'm in this kind of mood" search, save it, rerun it.
 function tonightParams(t) {
