@@ -920,3 +920,7 @@ a.btn:not(.ghost) { color: #07080f; }
 ::view-transition-new(nav-pill) { animation: none; }
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
 .nav .pill { transition: none; } /* the slide is done by the view transition (nav-pill group) */
+/* Re-renders of the same screen (a toggle, a save, a sign-in sync) don't replay entry animations */
+.settled .vibe, .settled .tp, .settled .th-art img, .settled .wl-tile, .settled .dg, .settled .dt, .settled .duel-winners img,
+.settled .radar .shape, .settled .radar .pt, .settled .ref, .settled .formula .f, .settled .breakdown li, .settled .tile.fresh,
+.settled .fp-more p { animation: none !important; }

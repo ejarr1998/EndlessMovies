@@ -355,12 +355,24 @@ function transition(fn) {
 }
 
 /** Swap a view's HTML only when it changed; repeat renders of the same view skip entrance animations. */
+/** Replace an element's HTML but keep where each sideways row (and the element itself) was scrolled to. */
+const ROWS = '.rail, .vibes, .cast-rail, .saved-pills, .chips-row, .liked-row';
+function keepScroll(el, fn) {
+  const rows = [...el.querySelectorAll(ROWS)].map((r) => r.scrollLeft);
+  const top = el.scrollTop;
+  fn();
+  el.querySelectorAll(ROWS).forEach((r, i) => { if (rows[i]) r.scrollLeft = rows[i]; });
+  if (top) el.scrollTop = top;
+}
+
 function paint(view, name, html, bind) {
   if (view.dataset.v === name && view._html === html) return;
-  view.classList.toggle('settled', view.dataset.v === name);
+  const same = view.dataset.v === name;
+  view.classList.toggle('settled', same);
   view.dataset.v = name;
   view._html = html;
-  view.innerHTML = html;
+  if (same) keepScroll(view, () => { view.innerHTML = html; });
+  else view.innerHTML = html;
   bind && bind(view);
 }
 
@@ -398,16 +410,19 @@ function renderLivePill() {
   pill.hidden = !show;
   if (!show) return;
   const d = state.live.doc;
-  pill.innerHTML = `<span class="pulse"></span>${d?.status === 'done' ? 'Your picks are ready' : d?.status === 'cooking' ? 'Picking your movies…' : `Movie night · ${state.live.code}`}`;
+  const html = `<span class="pulse"></span>${d?.status === 'done' ? 'Your picks are ready' : d?.status === 'cooking' ? 'Picking your movies…' : `Movie night · ${state.live.code}`}`;
+  if (pill._html !== html) { pill._html = html; pill.innerHTML = html; }
 }
 
 function renderPeopleBar() {
   const bar = $('#people');
   const p = active();
-  bar.innerHTML = state.people.map((x) => `
+  const html = state.people.map((x) => `
     <button class="av ${p && x.id === p.id ? 'on' : ''}" data-person="${x.id}" style="--c:${x.color}" aria-label="${esc(x.name)}">
       <span>${esc(x.name[0]?.toUpperCase() || '?')}</span><b>${esc(x.name)}</b>
     </button>`).join('') + (state.people.length ? `<button class="av add" data-add-person aria-label="Add a person">+</button>` : '');
+  // Only touch the DOM when something changed, so avatars don't redraw on every render.
+  if (bar._html !== html) { bar._html = html; bar.innerHTML = html; }
   bar.onclick = (e) => {
     const b = e.target.closest('[data-person]');
     if (b && b.dataset.person !== state.activeId) { state.pickerOpen = false; transition(() => setActive(b.dataset.person)); }
@@ -938,6 +953,9 @@ function openPick(key, i) {
   const draw = (root) => {
     const saved = ids.every((pid) => isSaved(pid, m.id));
     const fb = fbOf(pick, ids);
+    const panel = root.closest('.sheet-panel');
+    const rowsBefore = [...root.querySelectorAll(ROWS)].map((r) => r.scrollLeft);
+    const panelTop = panel ? panel.scrollTop : 0;
     root.innerHTML = `
     <div class="pk-bd" style="background-image:url('${m.backdrop || m.poster}')"><button class="pk-x" data-close aria-label="Close">${icon('<path d="M6 6l12 12M18 6 6 18"/>')}</button></div>
     <div class="pk-hd">${m.poster ? `<img src="${m.poster}" alt="">` : ''}<div><h2>${esc(m.title)}</h2><div class="pk-meta">${pick.match ? `<b class="match">${pick.match}% match</b> \u00b7 ` : ''}${pickMeta(m)}</div></div></div>
@@ -956,6 +974,8 @@ function openPick(key, i) {
       <button class="${fb < 0 ? 'on' : ''}" data-pfb="-1">${I.down(fb < 0)}Not for me</button>
       <button class="${fb === 2 ? 'on' : ''}" data-pfb="2">${I.heart(fb === 2)}Seen it, loved it</button>
     </div>`;
+    root.querySelectorAll(ROWS).forEach((r, i) => { if (rowsBefore[i]) r.scrollLeft = rowsBefore[i]; });
+    if (panel && panelTop) panel.scrollTop = panelTop;
     root.onclick = async (e) => {
       if (e.target.closest('[data-psave]')) { await toggleSaved(ids, m, pick); draw(root); return; }
       const b = e.target.closest('[data-pfb]');
