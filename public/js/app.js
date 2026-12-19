@@ -1747,6 +1747,7 @@ async function openSettings() {
     <hr>
     <h2 class="sheet-title small">Recommendations</h2>
     <label class="toggle"><input type="checkbox" id="classics" ${state.settings.includeClassics ? 'checked' : ''}><span></span>Include movies before 1980</label>
+    <label class="toggle"><input type="checkbox" id="langs" ${state.settings.allLanguages ? 'checked' : ''}><span></span>Include movies not in English</label>
     <hr>
     <h2 class="sheet-title small">Account</h2>
     ${isAnon ? `<p class="muted small">Link Google to keep your profiles on every device.</p><button class="btn ghost wide" id="google">Save with Google</button>`
@@ -1774,6 +1775,14 @@ async function openSettings() {
       persistRecs();
       clearStarters();
       toast(e.target.checked ? 'Classics are back in the mix' : 'Only 1980 and later from now on');
+    };
+    $('#langs', root).onchange = async (e) => {
+      await F.setDoc(uidRef(), { allLanguages: e.target.checked }, { merge: true });
+      state.settings.allLanguages = e.target.checked;
+      for (const k of Object.keys(state.recs)) delete state.recs[k];
+      persistRecs();
+      clearStarters();
+      toast(e.target.checked ? 'All languages are in the mix' : 'English-language movies only');
     };
     const g = $('#google', root);
     if (g) g.onclick = async () => { try { const r = await linkGoogle(); toast(r === 'linked' ? 'Saved to your Google account' : 'Switched to your Google account'); closeSheet(); } catch (e) { toast(friendlyError(e)); } };

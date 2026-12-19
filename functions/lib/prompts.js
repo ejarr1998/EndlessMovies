@@ -183,7 +183,7 @@ function wantsLines(w, who) {
   return out;
 }
 
-function recommendPrompt({ recentlyShown = [], nudity = null, people, count, moods = [], genres = [], themes = [], refs = [], duel = [], eras = [], discovery, maxRuntime, minYear, services, exclude }) {
+function recommendPrompt({ englishOnly = false, recentlyShown = [], nudity = null, people, count, moods = [], genres = [], themes = [], refs = [], duel = [], eras = [], discovery, maxRuntime, minYear, services, exclude }) {
   const together = people.length > 1;
   const constraints = [];
   if (moods.length) constraints.push(`Tonight's mood: ${moods.map((m) => MOODS[m]).join(' AND ')}. Every pick must satisfy ALL of these at once while still matching the fingerprint.`);
@@ -198,6 +198,7 @@ function recommendPrompt({ recentlyShown = [], nudity = null, people, count, moo
   if (nudity === 'yes') constraints.push('Content filter: only mainstream theatrical films that contain on-screen nudity (as listed in parental guides). Only include a film if you are confident it does.');
   if (nudity === 'no') constraints.push('Content filter: leave out any film with on-screen nudity (as listed in parental guides). When unsure about a film, leave it out.');
   if (maxRuntime) constraints.push(`Runtime must be ${maxRuntime} minutes or less.`);
+  if (englishOnly) constraints.push('Only English-language movies (original language English).');
   if (minYear) constraints.push(`Only movies released in ${minYear} or later.`);
   if (services && services.length) constraints.push(`Strongly prefer movies currently streaming in the US on: ${services.join(', ')}. Availability is verified afterwards, so suggest extra options.`);
   return {

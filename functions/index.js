@@ -279,7 +279,7 @@ async function ensureFingerprint(uid, person) {
 const normTitle = (t) => String(t || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/^the\s+/, '').replace(/[^a-z0-9]+/g, ' ').trim();
 
 /** Find the TMDB movie Claude meant. Titles must match; the year may be off by one. */
-async function verifyPick(pick, region) {
+async function verifyPick(pick, region, englishOnly = false) {
   const t = tmdb();
   const want = normTitle(pick.title);
   const yearOk = (m) => Math.abs(Number(String(m.release_date || '').slice(0, 4)) - pick.year) <= 1;
@@ -289,6 +289,7 @@ async function verifyPick(pick, region) {
   const hit = results.find((m) => titleOk(m) && yearOk(m))
     || results.find((m) => yearOk(m) && (normTitle(m.title).startsWith(want) || want.startsWith(normTitle(m.title))) && (m.vote_count || 0) > 50);
   if (!hit) return null;
+  if (englishOnly && hit.original_language && hit.original_language !== 'en') return null;
   return getDetail(hit.id, region);
 }
 
@@ -322,7 +323,9 @@ exports.starter = onCall({ secrets: [TMDB_KEY, ANTHROPIC_API_KEY], timeoutSecond
   const page = Math.max(1, Math.min(20, Number(req.data && req.data.page) || 1));
   const genre = Number(req.data && req.data.genre) || 0;
   const theme = req.data && typeof req.data.theme === 'string' && Object.hasOwn(THEME_KEYWORDS, req.data.theme) ? req.data.theme : null;
-  const en = req.data && req.data.lang === 'en' ? { with_original_language: 'en' } : {}; // face-off shows English-language films only
+  // English-language only unless the user opted into all languages; Face-off always asks for English.
+  const englishOnly = (req.data && req.data.lang === 'en') || !(settings.exists && settings.get('allLanguages'));
+  const en = englishOnly ? { with_original_language: 'en' } : {};
   if (genre && !Object.values(GENRE_IDS).includes(genre)) throw new HttpsError('invalid-argument', 'Unknown genre.');
   const t = tmdb();
   const since = classics ? undefined : `${MIN_YEAR}-01-01`;
@@ -413,7 +416,7 @@ const cleanGenres = (v) => (Array.isArray(v) ? v : []).filter((g) => P.GENRES.in
  * Shared recommender for Discover, Tonight and live Together sessions.
  * people: loaded person records (with fingerprints, optionally `wants`).
  */
-async function runRecommend(uid, { people, data, region, myServices, serviceNames, includeClassics, keepAll = false }) {
+async function runRecommend(uid, { people, data, region, myServices, serviceNames, includeClassics, englishOnly = true, keepAll = false }) {
   const moods = cleanMoods(data.moods || (data.mood ? [data.mood] : []));
   const genres = cleanGenres(data.genres);
   const themes = cleanThemes(data.themes);
@@ -447,7 +450,7 @@ async function runRecommend(uid, { people, data, region, myServices, serviceName
   const minYear = includeClassics ? null : MIN_YEAR;
   const count = tonight ? 22 : 18;
   const { system, user } = P.recommendPrompt({
-    nudity, people, count, moods, genres, themes, refs, duel, eras, discovery, maxRuntime,
+    nudity, englishOnly, people, count, moods, genres, themes, refs, duel, eras, discovery, maxRuntime,
     minYear: eras.includes('classic') ? null : minYear,
     services: useServices ? serviceNames : [],
     exclude: [...new Set(excludeTitles)],
@@ -457,7 +460,7 @@ async function runRecommend(uid, { people, data, region, myServices, serviceName
 
   const verified = await mapLimit(picks, 6, async (pick) => {
     try {
-      const d = await verifyPick(pick, region);
+      const d = await verifyPick(pick, region, englishOnly);
       return d ? { ...pick, movie: d } : null;
     } catch (err) {
       logger.warn('verify failed', pick.title, err.message);
@@ -531,6 +534,7 @@ exports.recommend = onCall(withSecrets(), async (req) => {
     myServices: (userSnap.exists && userSnap.get('services')) || [],
     serviceNames: (userSnap.exists && userSnap.get('serviceNames')) || [],
     includeClassics: userSnap.exists && !!userSnap.get('includeClassics'),
+    englishOnly: !(userSnap.exists && userSnap.get('allLanguages')),
   });
   return { picks, people: people.map((p) => ({ id: p.id, name: p.name })) };
 });
@@ -623,7 +627,7 @@ exports.session = onCall(withSecrets(), async (req) => {
     if (!claimed) return { started: false };
     try {
       const people = [];
-      let myServices = [], serviceNames = [], region = 'US', includeClassics = false;
+      let myServices = [], serviceNames = [], region = 'US', includeClassics = false, englishOnly = true;
       const runtimes = [];
       for (const [mUid, m] of Object.entries(s.members)) {
         const person = await maybeFingerprint(mUid, await loadPerson(mUid, m.personId));
@@ -635,13 +639,13 @@ exports.session = onCall(withSecrets(), async (req) => {
         const us = await db.doc(`users/${mUid}`).get();
         if (us.exists) {
           if (m.useServices) { myServices = myServices.concat(us.get('services') || []); serviceNames = serviceNames.concat(us.get('serviceNames') || []); }
-          if (mUid === s.host) { region = us.get('region') || 'US'; includeClassics = !!us.get('includeClassics'); }
+          if (mUid === s.host) { region = us.get('region') || 'US'; includeClassics = !!us.get('includeClassics'); englishOnly = !us.get('allLanguages'); }
         }
       }
       const picks = await runRecommend(uid, {
         people,
         data: { maxRuntime: runtimes.length ? Math.min(...runtimes) : null, useServices: myServices.length > 0 },
-        region, myServices: [...new Set(myServices)], serviceNames: [...new Set(serviceNames)], includeClassics, keepAll: true,
+        region, myServices: [...new Set(myServices)], serviceNames: [...new Set(serviceNames)], includeClassics, englishOnly, keepAll: true,
       });
       await ref.update({ status: 'done', picks, doneAt: Date.now() });
       return { started: true };
