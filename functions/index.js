@@ -191,6 +191,13 @@ async function buildFingerprint(uid, person) {
   return fp;
 }
 
+/** Fingerprint when there are enough favorites to build one; otherwise go without. */
+async function maybeFingerprint(uid, person) {
+  if ((person.data.favorites || []).length >= 3) return ensureFingerprint(uid, person);
+  person.data.fingerprint = null;
+  return person.data;
+}
+
 async function ensureFingerprint(uid, person) {
   const d = person.data;
   const stale = !d.fingerprint || d.fingerprintHash !== favoritesHash(d.favorites || []);
@@ -385,7 +392,10 @@ exports.recommend = onCall(withSecrets(), async (req) => {
   if (!ids.length) throw new HttpsError('invalid-argument', 'Pick who is watching.');
   const userSnap = await db.doc(`users/${uid}`).get();
   const people = [];
-  for (const pid of ids) people.push(await ensureFingerprint(uid, await loadPerson(uid, pid)));
+  for (const pid of ids) people.push(await maybeFingerprint(uid, await loadPerson(uid, pid)));
+  const d = req.data || {};
+  const hasInput = ['moods', 'genres', 'refs'].some((k) => Array.isArray(d[k]) && d[k].length);
+  if (!hasInput && people.every((p) => !p.fingerprint)) throw new HttpsError('failed-precondition', 'Pick a mood, genre or movie first.');
   const picks = await runRecommend(uid, {
     people, data,
     region: (userSnap.exists && userSnap.get('region')) || 'US',
@@ -487,7 +497,7 @@ exports.session = onCall(withSecrets(), async (req) => {
       let myServices = [], serviceNames = [], region = 'US', includeClassics = false;
       const runtimes = [];
       for (const [mUid, m] of Object.entries(s.members)) {
-        const person = await ensureFingerprint(mUid, await loadPerson(mUid, m.personId));
+        const person = await maybeFingerprint(mUid, await loadPerson(mUid, m.personId));
         const refs = await loadRefs(mUid, m.refs);
         person.name = m.name || person.name;
         person.wants = { moods: cleanMoods(m.moods), genres: cleanGenres(m.genres), refs };

@@ -116,6 +116,10 @@ const DISCOVERY = {
 
 function fingerprintBlock(p) {
   const fp = p.fingerprint;
+  if (!fp) {
+    const favs = (p.favorites || []).map((f) => `${f.title} (${f.year})`).join('; ');
+    return `${p.name} has no taste fingerprint yet. Go by tonight's choices${favs ? ` and these movies they love: ${favs}` : ''}.`;
+  }
   const traits = fp.traits.map((t) => `  - [${t.category}] ${t.label} (weight ${t.weight}): ${t.detail}`).join('\n');
   const favs = p.favorites.map((f) => `${f.title} (${f.year})`).join('; ');
   return `${p.name}'s fingerprint: "${fp.headline}"\n${fp.summary}\nTraits:\n${traits}\nAvoid: ${(fp.avoid || []).join('; ') || 'nothing noted'}\nCoincidental genres to ignore: ${(fp.coincidences || []).join('; ') || 'none'}\nTheir favorites: ${favs}`;
@@ -152,7 +156,7 @@ function recommendPrompt({ people, count, moods = [], genres = [], refs = [], er
   if (services && services.length) constraints.push(`Strongly prefer movies currently streaming in the US on: ${services.join(', ')}. Availability is verified afterwards, so suggest extra options.`);
   return {
     system: `You are Kindred's recommender.\n${CORE_IDEA}\nRecommend real, released feature films that match the viewer's fingerprint on craft. Range across genres, decades and countries: unless tonight's genres are fixed, at least half the picks should come from a different genre than most of their favorites. Mix well-known titles with under-seen gems. Never recommend a movie only because it shares a subject, star or genre with a favorite. Keep "why" to one tight sentence.`,
-    user: `${together ? `Find movies that ${people.map((p) => p.name).join(' and ')} will BOTH enjoy. Favor the overlap of their fingerprints; a pick must deliver at least one core trait for each person and nothing either one avoids.` : `Find movies for ${people[0].name}.`}\n\n${people.map(fingerprintBlock).join('\n\n')}\n\n${constraints.join('\n')}\n\nDo not suggest any of these (already seen, rated or shown): ${exclude.join('; ') || 'none'}\n\nReturn ${count} picks.`,
+    user: `${together ? `Find movies that ${people.map((p) => p.name).join(' and ')} will BOTH enjoy. Favor the overlap of their fingerprints; a pick must deliver at least one core trait for each person (or honor their choices tonight, for anyone without a fingerprint) and nothing either one avoids.` : `Find movies for ${people[0].name}.`}\n\n${people.map(fingerprintBlock).join('\n\n')}\n\n${constraints.join('\n')}\n\nDo not suggest any of these (already seen, rated or shown): ${exclude.join('; ') || 'none'}\n\nReturn ${count} picks.`,
   };
 }
 

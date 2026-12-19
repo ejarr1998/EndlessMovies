@@ -984,7 +984,8 @@ function viewTonight() {
   const t = state.tonight;
   if (!t.who.length && active()) t.who = [active().id];
   t.who = t.who.filter(personById);
-  const allReady = t.who.length && t.who.map(personById).every((p) => p.favorites.length >= MIN_FAVS);
+  const hasInput = t.moods.length || t.genres.length || t.refs.length;
+  const allReady = t.who.length && (hasInput || t.who.map(personById).some((p) => p.fingerprint));
   const params = tonightParams(t);
   const key = `tonight:${JSON.stringify(params)}`;
   currentRecs = { key, params };
@@ -1023,7 +1024,7 @@ function viewTonight() {
     </details>
     <div class="go-bar">
       <button class="btn ghost" data-savesearch ${!dirty ? 'disabled' : ''}>${savedNow ? (dirty ? 'Update' : 'Saved') : 'Save'}</button>
-      <button class="btn big flex" data-find ${!allReady ? 'disabled' : ''}>${!allReady ? `Needs ${MIN_FAVS} favorites first` : 'Find it'}</button>
+      <button class="btn big flex" data-find ${!allReady ? 'disabled' : ''}>${!allReady ? 'Pick a mood to start' : 'Find it'}</button>
     </div>
     <div id="t-results">${recList(key, params, '')}</div>
   </section>`;
@@ -1203,7 +1204,7 @@ function podPicks(m) {
   return items.length ? `<div class="pod-picks">${items.map((x) => `<span>${esc(x)}</span>`).join('')}</div>` : '';
 }
 function pod(m, mine) {
-  const status = m.ready ? 'Ready' : (m.favs ?? MIN_FAVS) < MIN_FAVS ? 'Picking favorites' : (m.moods?.length || m.genres?.length || m.refs?.length) ? 'Choosing…' : 'Joined';
+  const status = m.ready ? 'Ready' : (m.moods?.length || m.genres?.length || m.refs?.length) ? 'Choosing…' : 'Joined';
   return `<div class="pod ${m.ready ? 'ready' : ''} ${mine ? 'me' : ''}" style="--c:${m.color}">
     <span class="avatar">${esc((m.name || '?')[0].toUpperCase())}</span>
     <b>${esc(m.name)}${mine ? ' <small>(you)</small>' : ''}</b>
@@ -1250,7 +1251,6 @@ function viewLive() {
     ${recList(key, currentRecs.params, '', { more: false })}
     <button class="btn ghost wide" data-reset>New round</button>`;
   else if (d.status === 'error') body = `<p class="error">${esc(d.error || 'Something went wrong.')}</p><button class="btn big wide" data-reset>Try again</button>`;
-  else if (needFavs) body = `<div class="empty">Kindred needs ${MIN_FAVS} movies you love to learn your taste. Takes a minute.</div><button class="btn big wide" data-pickfavs>Pick my favorites</button>`;
   else if (me.ready) body = `
     <div class="waiting-ready"><span class="ready-ring" style="--c:${me.color}">✓</span>
       <p>${!partner ? 'You\u2019re ready. Invite someone to start.' : partner.ready ? 'Both ready. Starting…' : `You're ready. Waiting on <b>${esc(partner.name)}</b>…`}</p>
@@ -1265,7 +1265,8 @@ function viewLive() {
     <div class="label">Length</div>
     <div class="seg">${RUNTIMES.map(([k, v]) => `<button class="${(me.maxRuntime || 0) === k ? 'on' : ''}" data-lrt="${k}">${v}</button>`).join('')}</div>
     ${(state.settings.services || []).length ? `<label class="toggle top"><input type="checkbox" id="l-svc" ${me.useServices ? 'checked' : ''}><span></span>Prefer my streaming services</label>` : ''}
-    <div class="go-bar"><button class="btn big flex" data-ready>I'm ready</button></div>`;
+    ${needFavs ? `<p class="muted small top">Tip: <button class="link" data-pickfavs>add ${MIN_FAVS} favorites</button> and picks match your taste, not just tonight's mood.</p>` : ''}
+    <div class="go-bar"><button class="btn big flex" data-ready ${!needFavs || me.moods?.length || me.genres?.length || me.refs?.length ? '' : 'disabled'}>${!needFavs || me.moods?.length || me.genres?.length || me.refs?.length ? 'I\'m ready' : 'Pick a mood first'}</button></div>`;
   return `
   <section class="together live">
     <div class="sess-bar">
