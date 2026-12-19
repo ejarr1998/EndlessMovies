@@ -464,7 +464,8 @@ async function runRecommend(uid, { people, data, region, myServices, serviceName
     minYear: eras.includes('classic') ? null : minYear,
     services: useServices ? serviceNames : [],
     exclude: [...new Set(excludeTitles)],
-    recentlyShown: recentTitles,
+    // Without taste, past picks would prime the model toward the old taste, so they are only filtered after.
+    recentlyShown: data.useTaste === false ? [] : recentTitles,
   });
   const { picks } = await claude(uid, { system, user, schema: P.RECS_SCHEMA, effort: 'medium' });
 
