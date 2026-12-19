@@ -262,6 +262,7 @@ async function loadRecs(key, params, more = false) {
   const cur = state.recs[key] || { picks: [] };
   if (cur.loading) return; // one request per list at a time
   state.recs[key] = { ...cur, loading: true, error: null, t0: Date.now() };
+  if (!more) document.body.classList.remove('scan-min');
   render();
   try {
     const exclude = more ? cur.picks.map((p) => p.movie.id) : [];
@@ -810,6 +811,15 @@ function recCard(pick, i, personIds) {
   </article>`;
 }
 
+/** Posters already on this device, for the full-screen search animation. */
+function scanPosters(who) {
+  const urls = [
+    ...who.flatMap((p) => p.favorites.map((f) => f.poster)),
+    ...Object.values(starterCaches).flatMap((c) => c.items.map((m) => m.poster)),
+    ...Object.values(state.recs).flatMap((r) => (r.picks || []).map((pk) => pk.movie && pk.movie.poster)),
+  ];
+  return [...new Set(urls.filter(Boolean))].slice(0, 40);
+}
 function recList(key, params, emptyText, { more = true } = {}) {
   const r = state.recs[key];
   if (!r) return emptyText ? `<div class="empty">${emptyText}</div>` : '';
@@ -818,7 +828,7 @@ function recList(key, params, emptyText, { more = true } = {}) {
   return `
     ${r.error ? `<p class="error">${esc(r.error)} <button class="link" data-go>Try again</button></p>` : ''}
     <div class="recs">${r.picks.map((pk, i) => recCard(pk, i, ids)).join('')}</div>
-    ${r.loading ? (r.picks.length ? `<div class="more-wait"><span class="dots"><i></i><i></i><i></i></span>${cycle(['Finding more', 'Checking each one', 'Almost there'], { ms: 6000, t0: r.t0, once: true })}</div>` : matcher(who, r.t0))
+    ${r.loading ? (r.picks.length ? `<div class="more-wait"><span class="dots"><i></i><i></i><i></i></span>${cycle(['Finding more', 'Checking each one', 'Almost there'], { ms: 6000, t0: r.t0, once: true })}</div>` : matcher(who, r.t0, scanPosters(who)))
       : r.picks.length && more ? '<button class="btn ghost wide" data-more>More picks</button>' : !r.picks.length && !r.error ? '<div class="empty">Nothing fit every filter. Loosen one and try again.</div>' : ''}`;
 }
 

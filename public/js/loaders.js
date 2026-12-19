@@ -63,25 +63,46 @@ export function decoder(person, decoded, t0) {
   <p class="dec-sub muted small">${done < total ? 'Each movie is decoded once and cached for good.' : 'Almost there.'}</p>`;
 }
 
-/** Recommendation search: a radar scope that sweeps past genre labels on its way to craft traits. */
-export function matcher(people, t0) {
-  const traits = people.flatMap((p) => (p.fingerprint?.traits || []).slice(0, people.length > 1 ? 3 : 5).map((t) => ({ label: t.label, color: p.color })));
-  const nopes = [...new Set(people.flatMap((p) => p.fingerprint?.coincidences || []))].slice(0, 3);
-  const spots = [...traits.map((t) => ({ ...t, kind: 'hit' })), ...nopes.map((g) => ({ label: g, kind: 'nope' }))];
+/**
+ * Recommendation search, full screen: candidate posters fly in one at a time, get scanned,
+ * and either fall away or lock into the tray of keepers. Your traits flash one at a time.
+ * posters: image URLs already on the device (favorites, starters, earlier picks).
+ */
+const SCAN_N = 20, SCAN_STEP = 1.4; // seconds per candidate
+const KEEP = new Set([2, 5, 9, 12, 16, 19]);
+export function matcher(people, t0, posters = []) {
+  const traits = people.flatMap((p) => (p.fingerprint?.traits || []).slice(0, people.length > 1 ? 3 : 5).map((t) => t.label)).filter(Boolean);
+  const words = traits.length ? traits : ['Pacing', 'Tone', 'Dialogue', 'Structure', 'Directing'];
+  const pool = posters.filter(Boolean);
+  const elapsed = (Date.now() - (t0 || Date.now())) / 1000;
+  let k = 0;
+  const cards = Array.from({ length: SCAN_N }, (_, i) => {
+    const keep = KEEP.has(i);
+    const slot = keep ? k++ : 0;
+    const src = pool.length ? pool[(i * 7) % pool.length] : '';
+    const delay = (i * SCAN_STEP - elapsed) % (SCAN_N * SCAN_STEP);
+    return `<span class="sc-card ${keep ? 'keep' : 'drop'}" style="--d:${delay.toFixed(2)}s;--slot:${slot};--h:${(i * 47) % 360}">${src ? `<img src="${esc(src)}" alt="">` : ''}</span>`;
+  }).join('');
   return `
-  <div class="matcher">
-    <div class="scope" data-scope aria-hidden="true">
-      <div class="scope-rings"></div><div class="sweep"></div>
-      ${spots.map((s, i) => {
-        const a = Math.round((360 / spots.length) * i + 20);
-        const r = i % 2 ? 0.74 : 0.44;
-        return `<span class="blip ${s.kind}" style="--a:${a}deg;--f:${r};--d:${(a / 360) * 3.2}s;${s.color ? `--c:${s.color}` : ''}"><b>${esc(s.label)}</b></span>`;
-      }).join('')}
+  <div class="scan" role="status" aria-label="Finding your picks">
+    <div class="sc-glow" aria-hidden="true"></div>
+    <div class="sc-head">
+      <small>Matching on</small>
+      <b class="sc-trait">${cycle(words, { ms: 2600, t0 })}</b>
     </div>
-    <p class="dec-status">${cycle(['Ignoring genre', 'Matching on craft', 'Ranging across decades', 'Checking each pick is real', 'Finding where it streams'], { ms: 7000, t0, once: true })}</p>
-    <p class="muted small center">Tap the scope while you wait.</p>
-  </div>`;
+    <div class="sc-stage" aria-hidden="true" style="--dur:${SCAN_N * SCAN_STEP}s">
+      <span class="sc-frame"><i></i><i></i><i></i><i></i><em></em></span>
+      ${cards}
+      <span class="sc-tray">${Array.from({ length: KEEP.size }, () => '<i></i>').join('')}</span>
+    </div>
+    <div class="sc-foot">
+      <p class="dec-status">${cycle(['Looking past genre', 'Matching on craft', 'Ranging across decades', 'Checking each pick is real', 'Locking in your picks'], { ms: 7000, t0, once: true })}</p>
+      <button class="link" data-scanhide>Keep browsing</button>
+    </div>
+  </div>
+  <div class="scan-inline"><span class="dots"><i></i><i></i><i></i></span>Finding your picks</div>`;
 }
+document.addEventListener('click', (e) => { if (e.target.closest('[data-scanhide]')) document.body.classList.add('scan-min'); });
 
 /** Live Together: two orbs spiral into one while the picks are made. */
 export function fusion(members, t0) {
@@ -93,31 +114,10 @@ export function fusion(members, t0) {
       <span class="fz-orb a"></span><span class="fz-orb b"></span><span class="fz-core"></span>
       ${words.map((w, i) => `<span class="fz-word" style="--i:${i};--k:${words.length}">${esc(w)}</span>`).join('')}
     </div>
-    <p class="dec-status">${cycle([`Blending ${a?.name || ''} + ${b?.name || ''}`, 'Finding the overlap', 'Honoring both moods', 'Checking each pick is real', 'Finding where it streams'], { ms: 7000, t0, once: true })}</p>
+    <p class="dec-status">${cycle([`Blending ${a?.name || ''} + ${b?.name || ''}`, 'Finding the overlap', 'Honoring both moods', 'Checking each pick is real', 'Locking in your picks'], { ms: 7000, t0, once: true })}</p>
   </div>`;
 }
 
 export const posterSkeletons = (n = 12) => Array.from({ length: n }, (_, i) => `<div class="poster ghost-tile" style="animation-delay:${i * 40}ms"></div>`).join('');
 
 export const lineSkeletons = (n = 4) => `<div class="lines">${Array.from({ length: n }, (_, i) => `<i style="width:${92 - ((i * 23) % 40)}%;animation-delay:${i * 90}ms"></i>`).join('')}</div>`;
-
-// Tapping the scope sends out a ping.
-document.addEventListener('pointerdown', (e) => {
-  const scope = e.target.closest('[data-scope]');
-  if (!scope) return;
-  const r = scope.getBoundingClientRect();
-  const ping = document.createElement('span');
-  ping.className = 'ping';
-  ping.style.left = `${e.clientX - r.left}px`;
-  ping.style.top = `${e.clientY - r.top}px`;
-  scope.appendChild(ping);
-  setTimeout(() => ping.remove(), 900);
-  // Light up the nearest blip.
-  let best = null, dist = Infinity;
-  scope.querySelectorAll('.blip').forEach((b) => {
-    const br = b.getBoundingClientRect();
-    const d = Math.hypot(br.left + br.width / 2 - e.clientX, br.top + br.height / 2 - e.clientY);
-    if (d < dist) { dist = d; best = b; }
-  });
-  if (best && dist < 90) { best.classList.remove('lit'); void best.offsetWidth; best.classList.add('lit'); }
-});

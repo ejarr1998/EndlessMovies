@@ -652,3 +652,51 @@ body.duel-full { overflow: hidden; }
 .dt:active { transform: scale(.96); border-color: var(--sel-line); }
 .sublabel { margin: 12px 0 8px; font-size: 12px; color: var(--muted); }
 .sublabel:first-of-type { margin-top: 0; }
+
+/* ---------- Search in progress: full-screen poster scan ---------- */
+.scan { position: fixed; inset: 0; z-index: 70; display: grid; grid-template-rows: auto 1fr auto; background: #05060c; overflow: hidden; animation: vt-in .35s both; }
+.sc-glow { position: absolute; inset: -20%; background: radial-gradient(40% 30% at 50% 42%, rgba(124, 92, 255, .28), transparent 70%), radial-gradient(30% 25% at 70% 80%, rgba(34, 211, 238, .14), transparent 70%); pointer-events: none; }
+.sc-head { position: relative; padding: calc(44px + env(safe-area-inset-top, 0px)) 28px 0; text-align: center; display: grid; gap: 8px; }
+.sc-head small { font: 600 11px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--cyan); }
+.sc-trait { min-height: 2.5em; display: grid; place-items: center; font: 700 24px/1.25 var(--display); color: #fff; text-wrap: balance; }
+.sc-trait .cycle { display: block; }
+.sc-stage { position: relative; min-height: 0; }
+.sc-card, .sc-frame { position: absolute; left: 50%; top: 43%; width: 150px; height: 225px; margin: -112px 0 0 -75px; }
+.sc-card { border-radius: 14px; overflow: hidden; background: linear-gradient(160deg, hsl(var(--h) 70% 45%), hsl(calc(var(--h) + 60) 60% 22%)); box-shadow: 0 18px 40px rgba(0, 0, 0, .6); opacity: 0; animation: sc-drop var(--dur) var(--d) linear infinite both; will-change: transform, opacity; }
+.sc-card.keep { animation-name: sc-keep; }
+.sc-card img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sc-frame { z-index: 5; margin: -122px 0 0 -85px; width: 170px; height: 245px; pointer-events: none; }
+.sc-frame i { position: absolute; width: 22px; height: 22px; border: 2.5px solid var(--cyan); filter: drop-shadow(0 0 6px rgba(34, 211, 238, .7)); }
+.sc-frame i:nth-child(1) { top: 0; left: 0; border-right: 0; border-bottom: 0; border-radius: 8px 0 0 0; }
+.sc-frame i:nth-child(2) { top: 0; right: 0; border-left: 0; border-bottom: 0; border-radius: 0 8px 0 0; }
+.sc-frame i:nth-child(3) { bottom: 0; left: 0; border-right: 0; border-top: 0; border-radius: 0 0 0 8px; }
+.sc-frame i:nth-child(4) { bottom: 0; right: 0; border-left: 0; border-top: 0; border-radius: 0 0 8px 0; }
+.sc-frame em { position: absolute; left: 8px; right: 8px; height: 2px; top: 10px; background: linear-gradient(90deg, transparent, var(--cyan), transparent); box-shadow: 0 0 14px var(--cyan); animation: sc-line 1.4s ease-in-out infinite; }
+.sc-tray { position: absolute; left: 50%; top: calc(43% + 200px); transform: translate(-50%, -50%); display: flex; gap: 8px; }
+.sc-tray i { width: 46px; height: 69px; border-radius: 8px; border: 1px dashed rgba(255, 255, 255, .18); }
+.sc-foot { position: relative; padding: 0 24px calc(22px + var(--safe-b)); display: grid; justify-items: center; gap: 4px; }
+.sc-foot .dec-status { margin: 0; }
+.sc-foot .link { min-height: 44px; color: var(--muted); }
+.scan-inline { display: none; }
+body.scan-min .scan { display: none; }
+body.scan-min .scan-inline { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 28px 0; color: var(--muted); }
+@keyframes sc-line { 0%, 100% { top: 10px; } 50% { top: calc(100% - 12px); } }
+/* One candidate per 5% of the loop: fly in, get scanned, then lock into the tray or fall away. */
+@keyframes sc-keep {
+  0% { transform: translateX(110vw) rotate(12deg); opacity: 0; }
+  .6% { opacity: 1; }
+  1.8%, 3.3% { transform: none; opacity: 1; box-shadow: 0 18px 40px rgba(0, 0, 0, .6); }
+  3.6% { transform: scale(1.06); box-shadow: 0 0 0 3px var(--cyan), 0 0 50px rgba(34, 211, 238, .7); }
+  5.2%, 94% { transform: translate(calc((var(--slot) - 2.5) * 54px), 200px) scale(.307); opacity: 1; box-shadow: 0 0 0 4px var(--cyan); }
+  97%, 100% { transform: translate(calc((var(--slot) - 2.5) * 54px), 200px) scale(.307); opacity: 0; }
+}
+@keyframes sc-drop {
+  0% { transform: translateX(110vw) rotate(12deg); opacity: 0; filter: none; }
+  .6% { opacity: 1; }
+  1.8%, 3.1% { transform: none; opacity: 1; filter: none; }
+  3.5% { transform: rotate(-3deg); filter: grayscale(1) brightness(.55); opacity: 1; }
+  5.5%, 100% { transform: translate(-40px, 75vh) rotate(-28deg) scale(.9); filter: grayscale(1) brightness(.5); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .sc-card { animation: none; } .sc-card.keep:nth-of-type(3) { opacity: 1; } }
+body:not(.scan-min):has(#view .scan) .top, body:not(.scan-min):has(#view .scan) .nav, body:not(.scan-min):has(#view .scan) .live-pill { display: none !important; }
+body:not(.scan-min):has(#view .scan) { overflow: hidden; }
