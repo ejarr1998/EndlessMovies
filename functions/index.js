@@ -435,15 +435,23 @@ async function runRecommend(uid, { people, data, region, myServices, serviceName
     for (const f of p.favorites) { excludeIds.add(f.id); excludeTitles.push(`${f.title} (${f.year})`); }
     for (const [fid, f] of Object.entries(p.feedback || {})) { excludeIds.add(Number(fid)); excludeTitles.push(`${f.title} (${f.year})`); }
   }
+  // Saved for later counts as already found.
+  for (const p of people) for (const [fid, w] of Object.entries(p.watchlist || {})) { excludeIds.add(Number(fid)); if (w && w.title) excludeTitles.push(`${w.title} (${w.year})`); }
+  // Recently shown: steer the model away, then filter, so each search brings new movies.
+  const recentCut = Date.now() - SHOWN_DAYS * 24 * 3600 * 1000;
+  const recent = new Map();
+  for (const p of people) for (const [sid, sh] of Object.entries(p.shown || {})) if (sh && sh.at > recentCut) recent.set(Number(sid), sh);
+  const recentTitles = [...recent.values()].sort((a, b) => b.at - a.at).slice(0, 90).map((sh) => `${sh.t} (${sh.y})`);
   for (const t of (Array.isArray(data.excludeTitles) ? data.excludeTitles : []).slice(0, 60)) excludeTitles.push(String(t).slice(0, 80));
 
   const minYear = includeClassics ? null : MIN_YEAR;
-  const count = tonight ? 18 : 14;
+  const count = tonight ? 22 : 18;
   const { system, user } = P.recommendPrompt({
     nudity, people, count, moods, genres, themes, refs, duel, eras, discovery, maxRuntime,
     minYear: eras.includes('classic') ? null : minYear,
     services: useServices ? serviceNames : [],
     exclude: [...new Set(excludeTitles)],
+    recentlyShown: recentTitles,
   });
   const { picks } = await claude(uid, { system, user, schema: P.RECS_SCHEMA, effort: 'medium' });
 
@@ -483,7 +491,27 @@ async function runRecommend(uid, { people, data, region, myServices, serviceName
     // Live sessions keep everything (playable first); solo searches stay strict.
     results = [...avail, ...(keepAll ? rest : rest.slice(0, Math.max(0, 4 - avail.length)))];
   }
-  return results.slice(0, 10);
+  // Fresh movies first; recently shown ones only fill in when the list would be thin.
+  const fresh = results.filter((r) => !recent.has(r.movie.id));
+  results = fresh.length >= 6 ? fresh : [...fresh, ...results.filter((r) => recent.has(r.movie.id))];
+  results = results.slice(0, 10);
+  await rememberShown(uid, people, results);
+  return results;
+}
+
+const SHOWN_DAYS = 21;
+const SHOWN_KEEP = 250;
+/** Keeps a per-person log of recommended movies so later searches don't repeat them. */
+async function rememberShown(uid, people, results) {
+  const now = Date.now();
+  await Promise.all(people.map(async (p) => {
+    try {
+      const shown = { ...(p.shown || {}) };
+      for (const r of results) shown[r.movie.id] = { t: r.movie.title, y: r.movie.year || null, at: now };
+      const keep = Object.entries(shown).sort((a, b) => b[1].at - a[1].at).slice(0, SHOWN_KEEP);
+      await db.doc(`users/${uid}/people/${p.id}`).update({ shown: Object.fromEntries(keep) });
+    } catch (err) { logger.warn('remember shown failed', p.id, err.message); }
+  }));
 }
 
 exports.recommend = onCall(withSecrets(), async (req) => {

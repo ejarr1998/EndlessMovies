@@ -183,7 +183,7 @@ function wantsLines(w, who) {
   return out;
 }
 
-function recommendPrompt({ nudity = null, people, count, moods = [], genres = [], themes = [], refs = [], duel = [], eras = [], discovery, maxRuntime, minYear, services, exclude }) {
+function recommendPrompt({ recentlyShown = [], nudity = null, people, count, moods = [], genres = [], themes = [], refs = [], duel = [], eras = [], discovery, maxRuntime, minYear, services, exclude }) {
   const together = people.length > 1;
   const constraints = [];
   if (moods.length) constraints.push(`Tonight's mood: ${moods.map((m) => MOODS[m]).join(' AND ')}. Every pick must satisfy ALL of these at once while still matching the fingerprint.`);
@@ -201,8 +201,8 @@ function recommendPrompt({ nudity = null, people, count, moods = [], genres = []
   if (minYear) constraints.push(`Only movies released in ${minYear} or later.`);
   if (services && services.length) constraints.push(`Strongly prefer movies currently streaming in the US on: ${services.join(', ')}. Availability is verified afterwards, so suggest extra options.`);
   return {
-    system: `You are Kindred's recommender.\n${CORE_IDEA}\nRecommend real, released feature films that match the viewer's fingerprint on craft. Range across genres, decades and countries: unless tonight's genres are fixed, at least half the picks should come from a different genre than most of their favorites. Mix well-known titles with under-seen gems. Never recommend a movie only because it shares a subject, star or genre with a favorite. Keep "why" to one tight sentence.`,
-    user: `${together ? `Find movies that ${people.map((p) => p.name).join(' and ')} will BOTH enjoy. Favor the overlap of their fingerprints; a pick must deliver at least one core trait for each person (or honor their choices tonight, for anyone without a fingerprint) and nothing either one avoids.` : `Find movies for ${people[0].name}.`}\n\n${people.map(fingerprintBlock).join('\n\n')}\n\n${constraints.join('\n')}\n\nDo not suggest any of these (already seen, rated or shown): ${exclude.join('; ') || 'none'}\n\nReturn ${count} picks.`,
+    system: `You are Kindred's recommender.\n${CORE_IDEA}\nRecommend real, released feature films that match the viewer's fingerprint on craft. Range across genres, decades and countries: unless tonight's genres are fixed, at least half the picks should come from a different genre than most of their favorites. Mix well-known titles with under-seen gems: roughly a third familiar, the rest less obvious. Don't settle for the first titles that come to mind; dig wider every time. Never recommend a movie only because it shares a subject, star or genre with a favorite. Keep "why" to one tight sentence.`,
+    user: `${together ? `Find movies that ${people.map((p) => p.name).join(' and ')} will BOTH enjoy. Favor the overlap of their fingerprints; a pick must deliver at least one core trait for each person (or honor their choices tonight, for anyone without a fingerprint) and nothing either one avoids.` : `Find movies for ${people[0].name}.`}\n\n${people.map(fingerprintBlock).join('\n\n')}\n\n${constraints.join('\n')}\n\nDo not suggest any of these (already seen, rated or saved): ${exclude.join('; ') || 'none'}\n\n${recentlyShown.length ? `Recently shown to them in other searches, so avoid these too and find different movies: ${recentlyShown.join('; ')}\n\n` : ''}Return ${count} picks.`,
   };
 }
 
