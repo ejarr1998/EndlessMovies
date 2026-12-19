@@ -820,3 +820,8 @@ h1 em, h2 em { background: none; color: inherit; -webkit-background-clip: initia
 a.btn, a.btn:visited { text-decoration: none; color: inherit; }
 a.btn:not(.ghost) { color: #07080f; }
 .cast-line { color: var(--ink-2); font-size: 15px; line-height: 1.5; }
+/* Typing in a sheet: fill the space above the keyboard, field on top, results below */
+.sheet.typing { inset: auto 0 auto 0; top: var(--vvt, 0); height: var(--vvh, 100dvh); align-items: stretch; }
+.sheet.typing .sheet-panel { max-height: none; height: 100%; border-radius: 0; border: 0; padding-bottom: 16px; transition: none; }
+.sheet.typing .sheet-sub, .sheet.typing .grabber { display: none; }
+.sheet.typing .sheet-panel h2 { margin-top: 12px; }

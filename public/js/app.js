@@ -41,7 +41,6 @@ const MOODS = [
   ['cozy', 'Cozy', 'Warm and easy', 'linear-gradient(135deg,#fbbf24,#22d3ee)'],
 ];
 const ERAS = [['80s', "'80s"], ['90s', "'90s"], ['00s', "'00s"], ['10s', "'10s"], ['20s', "'20s"]];
-const NUDITY = [['', 'Either way'], ['yes', 'Has nudity'], ['no', 'Leave it out']];
 const DISCOVERY = [['', 'Mix'], ['popular', 'Crowd-pleasers'], ['gems', 'Hidden gems']];
 const MAX_MOODS = 3;
 const RUNTIMES = [[100, 'Under 100 min'], [120, 'Under 2 hrs'], [0, 'Any length']];
@@ -121,10 +120,21 @@ function openSheet(html, onMount, cls = '') {
 }
 function closeSheet() {
   const sheet = $('#sheet');
-  sheet.classList.remove('open');
+  sheet.classList.remove('open', 'typing');
   setTimeout(() => { sheet.hidden = true; $('#sheet-body').innerHTML = ''; }, 220);
 }
 $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet' || e.target.closest('[data-close]')) closeSheet(); });
+// While typing in a sheet, pin it to the top of the visible area so results stay above the keyboard.
+{
+  const sheet = $('#sheet');
+  const vv = window.visualViewport;
+  const fit = () => { if (!vv) return; sheet.style.setProperty('--vvh', `${vv.height}px`); sheet.style.setProperty('--vvt', `${vv.offsetTop}px`); };
+  vv?.addEventListener('resize', fit); vv?.addEventListener('scroll', fit);
+  const isField = (el) => el?.matches?.('input[type=search], input[type=text], input:not([type])');
+  let off;
+  sheet.addEventListener('focusin', (e) => { if (!isField(e.target)) return; clearTimeout(off); fit(); sheet.classList.add('typing'); $('.sheet-panel', sheet).scrollTop = 0; });
+  sheet.addEventListener('focusout', (e) => { if (!isField(e.target)) return; off = setTimeout(() => { if (!isField(document.activeElement)) sheet.classList.remove('typing'); }, 150); });
+}
 
 function friendlyError(e) {
   const msg = e?.message || String(e);
@@ -1065,7 +1075,6 @@ function formula(t) {
     t.eras.length ? t.eras.map((e) => (e === 'classic' ? 'pre-\u201980' : `\u2019${e}`)).join('/') : '',
     t.maxRuntime ? `< ${t.maxRuntime} min` : '',
     t.discovery === 'gems' ? 'hidden gems' : t.discovery === 'popular' ? 'crowd-pleasers' : '',
-    t.nudity === 'yes' ? 'has nudity' : t.nudity === 'no' ? 'no nudity' : '',
   ].filter(Boolean).map((x) => `<span class="f soft">${x}</span>`);
   return [...parts, ...extra].join('<b class="plus">+</b>');
 }
@@ -1078,7 +1087,7 @@ const sameSearch = (a, b) => SEARCH_FIELDS.every((k) => canon(blank(a[k])) === c
 
 // Tonight: build an "I'm in this kind of mood" search, save it, rerun it.
 function tonightParams(t) {
-  return { personIds: t.who, moods: t.moods, genres: t.genres, themes: t.themes || [], refs: t.refs.map((r) => ({ id: r.id, title: r.title, year: r.year })), eras: t.eras, discovery: t.discovery || null, nudity: t.nudity || null, maxRuntime: t.maxRuntime || null, useServices: t.useServices };
+  return { personIds: t.who, moods: t.moods, genres: t.genres, themes: t.themes || [], refs: t.refs.map((r) => ({ id: r.id, title: r.title, year: r.year })), eras: t.eras, discovery: t.discovery || null, maxRuntime: t.maxRuntime || null, useServices: t.useServices };
 }
 // ---------- Face-off: pick a genre, then ten rounds of this-or-that ----------
 const DUEL_ROUNDS = 10;
@@ -1279,7 +1288,6 @@ function filterSummary(t) {
     t.eras.length ? t.eras.map((e) => (e === 'classic' ? 'pre-\u201980' : `\u2019${e}`)).join(', ') : '',
     t.maxRuntime ? `under ${t.maxRuntime} min` : '',
     t.discovery === 'gems' ? 'hidden gems' : t.discovery === 'popular' ? 'crowd-pleasers' : '',
-    t.nudity === 'yes' ? 'has nudity' : t.nudity === 'no' ? 'no nudity' : '',
     t.useServices && (state.settings.services || []).length ? 'my services' : '',
   ].filter(Boolean);
 }
@@ -1313,7 +1321,7 @@ function viewTonight() {
     ['genre', 'Genre', pillList(t.genres.map(gLabel), 'Any genre')],
     ['story', 'Story', pillList((t.themes || []).map(themeLabel), 'Revenge, heists, bromance\u2026')],
     ['refs', 'Like these', pillList(t.refs.map((r) => r.title), 'Add a movie')],
-    ['filters', 'Filters', pillList(filterSummary(t), 'Era, length, nudity')],
+    ['filters', 'Filters', pillList(filterSummary(t), 'Era, length, services')],
   ].filter(Boolean);
   return `
   <section class="tonight">
@@ -1351,8 +1359,6 @@ function openBuildSheet(kind) {
       <div class="seg">${DISCOVERY.map(([k, v]) => `<button class="${t.discovery === k ? 'on' : ''}" data-disc="${k}">${v}</button>`).join('')}</div>
       <div class="label">Length</div>
       <div class="seg">${RUNTIMES.map(([k, v]) => `<button class="${t.maxRuntime === k ? 'on' : ''}" data-rt="${k}">${v}</button>`).join('')}</div>
-      <div class="label">Nudity</div>
-      <div class="seg">${NUDITY.map(([k, v]) => `<button class="${(t.nudity || '') === k ? 'on' : ''}" data-nud="${k}">${v}</button>`).join('')}</div>
       <div class="label">Streaming</div>
       ${services.length ? `<label class="toggle"><input type="checkbox" id="t-svc" ${t.useServices ? 'checked' : ''}><span></span>Only ${services.length <= 3 ? esc(services.join(', ')) : `my ${services.length} services`}</label> <button class="link small" id="to-settings">Change</button>`
         : '<button class="btn ghost" id="to-settings">Choose your services</button>'}`;
@@ -1369,8 +1375,6 @@ function openBuildSheet(kind) {
       if (er) { const k = er.dataset.era; update({ eras: t.eras.includes(k) ? t.eras.filter((x) => x !== k) : [...t.eras, k] }); return; }
       const di = e.target.closest('[data-disc]');
       if (di) { update({ discovery: di.dataset.disc }); return; }
-      const nu = e.target.closest('[data-nud]');
-      if (nu) { update({ nudity: nu.dataset.nud }); return; }
       const r = e.target.closest('[data-rt]');
       if (r) { update({ maxRuntime: Number(r.dataset.rt) }); return; }
       if (e.target.closest('#to-settings')) openSettings();
