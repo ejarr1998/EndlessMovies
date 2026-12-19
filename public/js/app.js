@@ -1522,7 +1522,7 @@ function openBuildSheet(kind) {
     if (kind === 'story') return `<p class="sheet-sub">Up to ${MAX_THEMES}. Mix with any mood or genre.</p>${themeChips(t.themes || [])}`;
     if (kind === 'refs') return `<p class="sheet-sub">Movies with the feel you want tonight. We match the feel, not the plot.</p>${refPicker(t.refs)}`;
     if (kind === 'actors') return `<div class="seg act-mode">${[['in', 'Movies they\u2019re in'], ['vibe', 'Their vibe']].map(([k, v]) => `<button class="${(t.actorMode || 'in') === k ? 'on' : ''}" data-amode="${k}">${v}</button>`).join('')}</div>
-      <p class="sheet-sub">${(t.actorMode || 'in') === 'vibe' ? 'Movies with the feel of their work, mostly without them.' : 'Only movies they star in, best fit first.'} Up to ${MAX_ACTORS} actors.</p>${actorPicker(t.actors || [])}`;
+      <p class="sheet-sub">${(t.actorMode || 'in') === 'vibe' ? 'Movies with the feel of their work, with or without them.' : 'Only movies they star in, best fit first.'} Up to ${MAX_ACTORS} actors.</p>${actorPicker(t.actors || [])}`;
     return `
       <div class="label">Era</div>
       <div class="chips">${eras.map(([k, v]) => `<button class="chip ${t.eras.includes(k) ? 'on' : ''}" data-era="${k}">${v}</button>`).join('')}</div>
