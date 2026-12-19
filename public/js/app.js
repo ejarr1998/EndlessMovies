@@ -187,7 +187,7 @@ async function rebuildFingerprint(person, quiet = false) {
     live.fingerprint = fingerprint;
     live.fingerprintHash = live.favorites.map((f) => f.id).sort((a, b) => a - b).join(',');
     for (const k of Object.keys(state.recs)) if (k.includes(person.id)) delete state.recs[k];
-    toast(quiet ? `${person.name}'s fingerprint just got sharper` : 'Fingerprint ready');
+    if (quiet !== 'silent') toast(quiet ? `${person.name}'s fingerprint just got sharper` : 'Fingerprint ready');
   } catch (e) {
     toast(friendlyError(e), 4000);
   } finally {
@@ -493,6 +493,7 @@ function selectFx(card, e) {
   ], { duration: 650, easing: 'cubic-bezier(.2,.9,.25,1)' }).onfinish = () => fly.remove();
 }
 
+const upgraded = new Set();
 function bindTaste(root, p) {
   root.onclick = async (e) => {
     const t = e.target;
@@ -506,6 +507,8 @@ function bindTaste(root, p) {
     if (t.closest('#add-trait')) openAddTraitSheet(p);
   };
   if (!p.fingerprint && !state.building.has(p.id)) rebuildFingerprint(p);
+  // Fingerprints from before style names existed get one quiet upgrade.
+  else if (p.fingerprint && !p.fingerprint.name && !state.building.has(p.id) && !upgraded.has(p.id)) { upgraded.add(p.id); rebuildFingerprint(p, 'silent'); }
   // A page refresh mid-build loses the in-flight call; the decoder still needs its progress feed.
   if (state.building.has(p.id) && !decodeWatchers[p.id]) watchDecoding(p);
 }
@@ -587,6 +590,19 @@ function traitChip(t, i, editable = true) {
     <span class="w" aria-label="weight ${w} of 3">${[1, 2, 3].map((k) => `<i class="${k <= w ? 'on' : ''}"></i>`).join('')}</span></button>`;
 }
 
+/** Traits as a board: core traits are big tiles, the rest are small chips. Size carries weight. */
+function traitBoard(fp) {
+  const idx = fp.traits.map((t, i) => [t, i]);
+  const core = idx.filter(([t]) => (t.weight || 1) >= 3 || t.pinned);
+  const rest = idx.filter(([t]) => !((t.weight || 1) >= 3 || t.pinned));
+  const tile = ([t, i]) => { const c = CAT[t.category] || CAT.tone; return `<button class="core-tile" data-trait="${i}" style="--c:${c.color};animation-delay:${Math.min(i, 10) * 50}ms"><span class="cat">${c.name}${t.pinned ? ' · pinned' : ''}</span><b>${esc(t.label)}</b></button>`; };
+  const chip = ([t, i]) => { const c = CAT[t.category] || CAT.tone; return `<button class="lean ${(t.weight || 1) === 1 ? 'faint' : ''}" data-trait="${i}" style="--c:${c.color};animation-delay:${Math.min(i, 12) * 40}ms"><i></i>${esc(t.label)}</button>`; };
+  return `
+    ${core.length ? `<div class="label">Core</div><div class="core-grid">${core.map(tile).join('')}</div>` : ''}
+    <div class="label">Also you</div>
+    <div class="leans">${rest.map(chip).join('')}<button class="lean add" id="add-trait">+ Add</button></div>`;
+}
+
 /** Radar chart of trait weight per craft category; several series overlay for blends. */
 function radar(series) {
   const keys = Object.keys(CAT);
@@ -619,22 +635,19 @@ function viewTaste(p) {
     <article class="fp-card" style="--pc:${p.color}">
       <div class="eyebrow">${esc(p.name)} · taste fingerprint</div>
       ${building && !fp ? decoder(p, state.decoded, state.buildT0[p.id] || Date.now()) : `
-        <div class="fp-top">
-          <div><h1 class="fp-headline">${esc(fp.headline)}</h1><p class="fp-summary">${esc(fp.summary)}</p></div>
-          ${radar([{ traits: fp.traits, color: p.color }])}
-        </div>
-        <div class="label">Your traits</div>
-        <div class="traits">${fp.traits.map((t, i) => traitChip(t, i)).join('')}<button class="trait add" id="add-trait">+ Add a trait</button></div>
-        ${fp.coincidences?.length ? `<p class="ignore"><b>Not what it's about:</b> ${fp.coincidences.map((x) => `<s>${esc(x)}</s>`).join(' · ')}</p>` : ''}
-        ${fp.avoid?.length ? `<p class="ignore"><b>Steering away from:</b> ${fp.avoid.map(esc).join(' · ')}</p>` : ''}
-        <p class="hint">Tap a trait to reweight, pin or remove it.</p>`}
+        ${fp.name ? `<h1 class="fp-name">${esc(fp.name)}</h1><p class="fp-tagline">${esc(fp.tagline)}</p>` : `<h1 class="fp-name long">${esc(fp.headline)}</h1>`}
+        ${radar([{ traits: fp.traits, color: p.color }])}
+        <details class="fp-more"><summary>Why this fits you</summary><p>${esc(fp.summary)}</p></details>
+        ${traitBoard(fp)}
+        ${fp.coincidences?.length ? `<div class="not-row"><span>Not about</span>${fp.coincidences.slice(0, 4).map((x) => `<s>${esc(x)}</s>`).join('')}</div>` : ''}
+        ${fp.avoid?.length ? `<div class="not-row"><span>Steering clear</span>${fp.avoid.slice(0, 4).map((x) => `<i>${esc(x)}</i>`).join('')}</div>` : ''}`}
     </article>
     <div class="row gap">
       <button class="btn big flex" id="to-discover" ${!fp ? 'disabled' : ''}>See my picks</button>
       <button class="btn ghost" id="rebuild" ${building ? 'disabled' : ''}>${building && fp ? 'Updating…' : 'Rebuild'}</button>
     </div>
     <header class="section-head small"><h2>Favorites <span class="muted">${p.favorites.length}/${MAX_FAVS}</span></h2><button class="link" id="add-favs">Edit</button></header>
-    <p class="muted small">Tap a poster to see its breakdown and say what you loved.</p>
+
     <div class="fav-grid">${p.favorites.map((f, i) => `
       <button class="fav" data-fav="${f.id}" style="animation-delay:${Math.min(i, 20) * 30}ms">
         ${f.poster ? `<img src="${f.poster}" alt="${esc(f.title)}">` : `<span class="noimg">${esc(f.title)}</span>`}
@@ -1340,8 +1353,8 @@ function viewTogetherLocal() {
     <header class="section-head reveal"><h1>Movies you'll <em>both</em> love</h1><button class="link" data-unlocal>Use two phones instead</button></header>
     ${state.people.length > 2 ? `<div class="chips" id="pair">${state.people.map((p) => `<button class="chip person ${state.together.includes(p.id) ? 'on' : ''}" data-pair="${p.id}" style="--c:${p.color}"><span class="dot"></span>${esc(p.name)}</button>`).join('')}</div>` : ''}
     <div class="venn ${seen ? 'seen' : ''}" style="--a:${a.color};--b:${b.color}">
-      <div class="circle a"><b>${esc(a.name)}</b>${a.fingerprint ? `<small>${esc(a.fingerprint.headline)}</small>` : '<small>Needs favorites</small>'}</div>
-      <div class="circle b"><b>${esc(b.name)}</b>${b.fingerprint ? `<small>${esc(b.fingerprint.headline)}</small>` : '<small>Needs favorites</small>'}</div>
+      <div class="circle a"><b>${esc(a.name)}</b>${a.fingerprint ? `<small>${esc(a.fingerprint.name || a.fingerprint.headline)}</small>` : '<small>Needs favorites</small>'}</div>
+      <div class="circle b"><b>${esc(b.name)}</b>${b.fingerprint ? `<small>${esc(b.fingerprint.name || b.fingerprint.headline)}</small>` : '<small>Needs favorites</small>'}</div>
     </div>
     ${a.fingerprint && b.fingerprint ? `<div class="label">Your shapes, overlaid</div><div class="${seen ? 'seen' : ''}">${radar([{ traits: a.fingerprint.traits, color: a.color }, { traits: b.fingerprint.traits, color: b.color }])}</div>
       <div class="legend"><span style="--c:${a.color}">${esc(a.name)}</span><span style="--c:${b.color}">${esc(b.name)}</span></div>` : ''}

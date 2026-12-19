@@ -56,8 +56,10 @@ const FP_TRAIT = obj({
 });
 
 const FINGERPRINT_SCHEMA = obj({
+  name: str('A 2 to 4 word name for their style, like a genre that does not exist yet, e.g. "Deadline chess" or "Slow-burn underdogs". Title case not needed. No genre words like drama or thriller.'),
+  tagline: str('At most 12 words, sharp and specific, e.g. "Smart people, one impossible deadline, no wasted scenes."'),
   headline: str('One punchy sentence naming the style they love, e.g. "Smart people, one impossible deadline, all talk and no wasted scenes."'),
-  summary: str('Two or three sentences, written to the person, on the through-line of their taste. Mention the surface genres they should NOT be pigeonholed into.'),
+  summary: str('At most 40 words, written to the person, on the through-line of their taste. Plain and concrete; no list of genres.'),
   traits: arr(FP_TRAIT, 'Six to ten shared traits, strongest first. A trait must appear in at least two favorites unless it is a pinned trait.'),
   avoid: arr({ type: 'string' }, 'Short labels for craft traits they seem to dislike (from thumbs-down picks). Empty if none.'),
   coincidences: arr({ type: 'string' }, 'Genres or subjects their favorites share only by coincidence and that should not drive recommendations.'),
