@@ -143,11 +143,10 @@ async function claude(uid, args) {
   try {
     const t0 = Date.now();
     const out = await askJSON(ANTHROPIC_API_KEY.value(), args);
-    // Keep the last few calls' token counts on the account, to see where spend goes.
+    // Token counts per call go to the function logs, to see where spend goes.
     const u = askJSON.lastUsage || {};
     const entry = { kind: args.kind || 'other', at: Date.now(), ms: Date.now() - t0, in: u.input_tokens || 0, out: u.output_tokens || 0, cacheRead: u.cache_read_input_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0 };
     logger.info('claude usage', entry);
-    db.doc(`users/${uid}`).set({ claudeLog: FieldValue.arrayUnion(entry) }, { merge: true }).catch(() => {});
     return out;
   } catch (err) {
     logger.error('Claude call failed', err);

@@ -886,3 +886,9 @@ a.btn:not(.ghost) { color: #07080f; }
 .wl-tile .tile-art { box-shadow: 0 10px 24px rgba(0, 0, 0, .45); transition: transform .15s; }
 .wl-tile .badge { left: auto; right: 6px; top: auto; bottom: 6px; background: rgba(5, 6, 11, .72); color: #fff; }
 .pk-fb.wl-fb { grid-template-columns: 1fr 1fr; } .pk-fb.wl-fb button { grid-column: auto; }
+/* Cancel a running search; a bigger back arrow on results */
+.sc-btns { display: flex; align-items: center; gap: 18px; margin-top: 6px; }
+.sc-btns .btn { min-height: 44px; padding: 0 22px; }
+.scan-inline .link { margin-left: 8px; color: var(--cyan); }
+.back svg { width: 24px; height: 24px; flex: 0 0 24px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.back { gap: 6px; margin-left: -6px; padding-right: 8px; }

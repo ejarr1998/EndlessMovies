@@ -99,10 +99,10 @@ export function matcher(people, t0, posters = []) {
     </div>
     <div class="sc-foot">
       <p class="dec-status">${cycle([pool.length ? 'Reading your favorites' : 'Reading your mood', 'Looking past genre', 'Searching every decade', 'Checking each pick is real', 'Almost there'], { ms: 7000, t0, once: true })}</p>
-      <button class="link" data-scanhide>Keep browsing</button>
+      <div class="sc-btns"><button class="btn ghost" data-cancelrecs>Cancel</button><button class="link" data-scanhide>Keep browsing</button></div>
     </div>
   </div>
-  <div class="scan-inline"><span class="dots"><i></i><i></i><i></i></span>Finding your picks</div>`;
+  <div class="scan-inline"><span class="dots"><i></i><i></i><i></i></span>Finding your picks<button class="link" data-cancelrecs>Cancel</button></div>`;
 }
 document.addEventListener('click', (e) => { if (e.target.closest('[data-scanhide]')) document.body.classList.add('scan-min'); });
 

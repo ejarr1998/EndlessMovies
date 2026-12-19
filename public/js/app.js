@@ -296,20 +296,39 @@ async function toggleSaved(personIds, m, pick) {
 async function loadRecs(key, params, more = false) {
   const cur = state.recs[key] || { picks: [] };
   if (cur.loading) return; // one request per list at a time
-  state.recs[key] = { ...cur, loading: true, error: null, t0: Date.now() };
+  const run = {}; // identity token: a cancelled or replaced request is ignored when it returns
+  state.recs[key] = { ...cur, loading: true, error: null, t0: Date.now(), run };
   if (!more) document.body.classList.remove('scan-min');
   render();
   try {
     const exclude = more ? cur.picks.map((p) => p.movie.id) : [];
     const excludeTitles = more ? cur.picks.map((p) => `${p.movie.title} (${p.movie.year})`) : [];
     const res = await call('recommend', { ...params, exclude, excludeTitles });
+    if (state.recs[key]?.run !== run) return;
     state.recs[key] = { picks: more ? [...cur.picks, ...res.picks] : res.picks, loading: false, people: res.people };
     persistRecs();
   } catch (e) {
+    if (state.recs[key]?.run !== run) return;
     state.recs[key] = { ...cur, loading: false, error: friendlyError(e) };
   }
   render();
 }
+
+/** Stop waiting on the current search: keep any picks already shown, otherwise step back. */
+function cancelRecs() {
+  const key = currentRecs?.key;
+  const r = key && state.recs[key];
+  document.body.classList.remove('scan-min');
+  if (r?.loading) {
+    if (r.picks?.length) state.recs[key] = { picks: r.picks, loading: false, people: r.people };
+    else delete state.recs[key];
+  }
+  if (state.tab === 'tonight' && !state.recs[key]) state.tonightView = 'build';
+  if (state.tab === 'duel' && state.duel.phase === 'done' && !state.recs[key]) { state.duel = { phase: 'genre' }; saveDuel(); }
+  toast('Search cancelled');
+  transition(() => { render(); window.scrollTo({ top: 0 }); });
+}
+document.addEventListener('click', (e) => { if (e.target.closest('[data-cancelrecs]')) cancelRecs(); });
 
 const searchCache = new Map();
 async function searchMovies(term) {
