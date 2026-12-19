@@ -271,7 +271,7 @@ async function searchMovies(term) {
 }
 
 // ---------- rendering ----------
-const TABS = ['taste', 'discover', 'tonight', 'together'];
+const TABS = ['taste', 'discover', 'duel', 'tonight', 'together'];
 const pickerMode = (p) => p && state.tab === 'taste' && (p.favorites.length < MIN_FAVS || state.pickerOpen);
 
 /** Switch tabs with a View Transition where the browser supports it. */
@@ -303,6 +303,7 @@ function render() {
   if (ae && ae.matches && ae.matches('#view input[type=search]') && ae.value && !pickerMode(active())) { state.deferRender = true; return; }
   renderPeopleBar();
   renderLivePill();
+  document.body.classList.toggle('duel-full', state.tab === 'duel' && ['loading', 'play'].includes(state.duel.phase));
   const idx = TABS.indexOf(state.tab);
   document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === state.tab));
   $('.nav .pill').style.transform = `translateX(${idx * 100}%)`;
@@ -319,6 +320,7 @@ function render() {
     else paint(view, `taste:${p.id}:${!!p.fingerprint}`, viewTaste(p), (v) => bindTaste(v, p));
   }
   if (state.tab === 'discover') paint(view, `discover:${p.id}:${state.discoverView}`, viewDiscover(p), (v) => bindDiscover(v, p));
+  if (state.tab === 'duel') { const d = state.duel; paint(view, `duel:${d.phase}:${d.round || 0}:${d.pair ? d.pair[0].id : ''}:${d.key || ''}`, viewDuel(), bindDuel); }
   if (state.tab === 'tonight') paint(view, 'tonight', viewTonight(), bindTonight);
   if (state.tab === 'together') paint(view, `together:${state.live.code || ''}:${state.togetherLocal}`, viewTogether(), bindTogether);
 }
@@ -999,6 +1001,182 @@ const sameSearch = (a, b) => SEARCH_FIELDS.every((k) => canon(a[k] ?? null) === 
 function tonightParams(t) {
   return { personIds: t.who, moods: t.moods, genres: t.genres, refs: t.refs.map((r) => ({ id: r.id, title: r.title, year: r.year })), eras: t.eras, discovery: t.discovery || null, maxRuntime: t.maxRuntime || null, useServices: t.useServices };
 }
+// ---------- Face-off: pick a genre, then ten rounds of this-or-that ----------
+const DUEL_ROUNDS = 10;
+const DUEL_GENRES = [
+  [0, 'Surprise me', '#7c5cff', '#22d3ee'], [28, 'Action', '#ff3d81', '#ff8a3d'], [35, 'Comedy', '#fbbf24', '#f472b6'],
+  [18, 'Drama', '#6d5cff', '#c084fc'], [53, 'Thriller', '#0ea5e9', '#1e1b4b'], [80, 'Crime', '#ef4444', '#1f1235'],
+  [878, 'Sci-Fi', '#22d3ee', '#3b2bff'], [27, 'Horror', '#7f1d1d', '#09090b'], [10749, 'Romance', '#f472b6', '#be185d'],
+  [12, 'Adventure', '#10b981', '#0e7490'], [9648, 'Mystery', '#4338ca', '#0f172a'], [16, 'Animation', '#f59e0b', '#22d3ee'],
+  [14, 'Fantasy', '#a855f7', '#14b8a6'],
+];
+state.duel = (() => {
+  try {
+    const d = JSON.parse(localStorage.getItem('kindred.duel') || 'null');
+    if (d && d.phase === 'done' && state.recs[d.key]) return d;
+  } catch { /* ignore */ }
+  return { phase: 'genre' };
+})();
+function saveDuel() {
+  const d = state.duel;
+  if (d.phase === 'done') localStorage.setItem('kindred.duel', JSON.stringify(d));
+  else localStorage.removeItem('kindred.duel');
+}
+const duelMovie = (m) => ({ id: m.id, title: m.title, year: m.year, poster: m.poster });
+const preloadPosters = (ms) => ms.forEach((m) => { if (m && m.poster) new Image().src = m.poster; });
+
+async function startDuel(genre) {
+  const d = state.duel = { phase: 'loading', genre, round: 0, choices: [], pool: [] };
+  saveDuel();
+  render();
+  try {
+    // English-language films only, well known enough to have an opinion on.
+    const pages = await Promise.all([1, 2, 3].map((page) => call('starter', { page, genre: genre || undefined, lang: 'en' }).then((r) => r.results).catch(() => [])));
+    const seen = new Set();
+    const pool = pages.flat().filter((m) => m && m.poster && !seen.has(m.id) && seen.add(m.id));
+    if (pool.length < 4) throw new Error('Couldn\u2019t find enough movies. Try another genre.');
+    for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+    if (state.duel !== d) return;
+    d.pool = pool;
+    d.pair = [pool.shift(), pool.shift()];
+    d.phase = 'play';
+    preloadPosters(pool.slice(0, 4));
+  } catch (e) {
+    if (state.duel !== d) return;
+    state.duel = { phase: 'genre' };
+    toast(e.message && !e.code ? e.message : friendlyError(e));
+  }
+  render();
+}
+
+function duelChoose(idx) {
+  const d = state.duel;
+  if (d.phase !== 'play' || d.busy) return;
+  d.busy = true;
+  d.choices.push({ win: duelMovie(d.pair[idx]), lose: duelMovie(d.pair[1 - idx]) });
+  const stage = $('.duel-stage');
+  if (stage) {
+    stage.classList.add(`chose-${idx}`);
+    const bar = stage.querySelectorAll('.duel-prog i')[d.round];
+    if (bar) bar.className = 'done';
+  }
+  if (navigator.vibrate) navigator.vibrate(12);
+  setTimeout(() => {
+    d.busy = false;
+    d.round += 1;
+    if (d.round >= DUEL_ROUNDS || d.pool.length < 2) finishDuel();
+    else nextPair(d);
+  }, 560);
+}
+function nextPair(d) {
+  d.pair = [d.pool.shift(), d.pool.shift()];
+  preloadPosters(d.pool.slice(0, 4));
+  render();
+}
+function duelSkip() {
+  const d = state.duel;
+  if (d.phase !== 'play' || d.busy) return;
+  if (d.pool.length < 2) { toast('No more pairs'); return; }
+  nextPair(d);
+}
+function finishDuel() {
+  const d = state.duel;
+  const p = active();
+  const params = { personIds: [p.id], duel: d.choices.map(({ win, lose }) => ({ win: { id: win.id, title: win.title, year: win.year }, lose: { id: lose.id, title: lose.title, year: lose.year } })) };
+  const g = DUEL_GENRES.find(([id]) => id === d.genre);
+  if (d.genre && g) params.genres = [GENRE_LIST.find(([id]) => id === d.genre)[1]];
+  const key = `duel:${Date.now()}`;
+  state.duel = { phase: 'done', genre: d.genre, genreName: d.genre && g ? g[1] : '', key, params, winners: d.choices.map((c) => c.win) };
+  saveDuel();
+  window.scrollTo({ top: 0 });
+  loadRecs(key, params);
+}
+
+function duelSide(m, i) {
+  return `<div class="duel-side s${i}" data-side="${i}" role="button" tabindex="0" aria-label="Pick ${esc(m.title)}">
+    <span class="duel-bg" style="background-image:url('${esc(m.poster)}')"></span>
+    <span class="duel-card"><img src="${esc(m.poster)}" alt="" draggable="false">
+      <span class="duel-tag yes">THIS ONE</span><span class="duel-tag no">NOPE</span>
+      <span class="duel-meta"><b>${esc(m.title)}</b><small>${m.year || ''}${m.rating ? ` \u00b7 \u2605 ${m.rating}` : ''}</small></span></span>
+  </div>`;
+}
+
+function viewDuel() {
+  const d = state.duel;
+  if (d.phase === 'loading') return `<section class="duel-stage loading"><div class="duel-load"><span class="shuffle" aria-hidden="true"><i></i><i></i></span><b>Lining up contenders</b></div></section>`;
+  if (d.phase === 'play') {
+    const [a, b] = d.pair;
+    return `<section class="duel-stage">
+      <div class="duel-top">
+        <button class="duel-x" data-dquit aria-label="Quit face-off"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        <div class="duel-prog">${Array.from({ length: DUEL_ROUNDS }, (_, i) => `<i class="${i < d.round ? 'done' : i === d.round ? 'now' : ''}"></i>`).join('')}</div>
+        <span class="duel-count">${d.round + 1}<small>/${DUEL_ROUNDS}</small></span>
+      </div>
+      ${duelSide(a, 0)}${duelSide(b, 1)}
+      <button class="duel-vs" data-dskip aria-label="Skip this pair"><b>VS</b><small>skip</small></button>
+      ${d.round === 0 ? '<p class="duel-hint">Tap the one you\u2019d rather watch. Or swipe.</p>' : ''}
+    </section>`;
+  }
+  if (d.phase === 'done') {
+    currentRecs = { key: d.key, params: d.params };
+    return `<section class="duel-done">
+      <header class="section-head reveal"><h1>Your <em>face-off</em> picks</h1><p>${d.genreName ? `${esc(d.genreName)}, ` : ''}read from what won.</p></header>
+      <div class="duel-winners" aria-label="Your winners">${d.winners.map((m, i) => `<img src="${esc(m.poster)}" alt="${esc(m.title)}" style="--i:${i}">`).join('')}</div>
+      ${recList(d.key, d.params, '', { more: true })}
+      ${state.recs[d.key] && state.recs[d.key].loading && !state.recs[d.key].picks.length ? '' : `<div class="duel-again"><button class="btn ghost flex" data-dnew>New genre</button><button class="btn flex" data-dagain>Play again</button></div>`}
+    </section>`;
+  }
+  return `<section class="duel-pick">
+    <header class="section-head reveal"><h1>Face<em>-off</em></h1><p>Pick a genre. Choose between two movies, ten times. We\u2019ll read the pattern.</p></header>
+    <div class="duel-genres">${DUEL_GENRES.map(([id, name, a, b], i) => `<button class="dg ${id ? '' : 'wide'}" data-dg="${id}" style="--a:${a};--b:${b};--i:${i}"><span>${name}</span>${id ? '' : '<small>Any genre</small>'}</button>`).join('')}</div>
+  </section>`;
+}
+
+function bindDuel(root) {
+  const d = state.duel;
+  let recClick = null;
+  if (d.phase === 'done') { bindRecs(root); recClick = root.onclick; }
+  root.onclick = (e) => {
+    const g = e.target.closest('[data-dg]');
+    if (g) { startDuel(Number(g.dataset.dg)); return; }
+    if (e.target.closest('[data-dquit]')) { state.duel = { phase: 'genre' }; saveDuel(); render(); return; }
+    if (e.target.closest('[data-dskip]')) { duelSkip(); return; }
+    if (e.target.closest('[data-dnew]')) { state.duel = { phase: 'genre' }; saveDuel(); transition(() => { render(); window.scrollTo({ top: 0 }); }); return; }
+    if (e.target.closest('[data-dagain]')) { startDuel(d.genre); return; }
+    if (recClick) recClick(e);
+  };
+  if (d.phase === 'play') root.querySelectorAll('.duel-side').forEach(bindDuelSide);
+}
+
+/** Tap to pick; drag right to pick this one, left to pick the other. */
+function bindDuelSide(el) {
+  const idx = Number(el.dataset.side);
+  const card = el.querySelector('.duel-card');
+  let x0 = null, y0 = 0, dx = 0, dy = 0;
+  el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); duelChoose(idx); } };
+  el.onpointerdown = (e) => { if (state.duel.busy) return; x0 = e.clientX; y0 = e.clientY; dx = dy = 0; el.setPointerCapture(e.pointerId); el.classList.add('drag'); };
+  el.onpointermove = (e) => {
+    if (x0 == null) return;
+    dx = e.clientX - x0; dy = e.clientY - y0;
+    card.style.transform = `translate(${dx}px, ${dy * 0.15}px) rotate(${dx / 22}deg)`;
+    card.style.setProperty('--yes', Math.max(0, Math.min(1, dx / 110)));
+    card.style.setProperty('--no', Math.max(0, Math.min(1, -dx / 110)));
+  };
+  const end = (e) => {
+    if (x0 == null) return;
+    x0 = null;
+    el.classList.remove('drag');
+    card.style.transform = '';
+    card.style.removeProperty('--yes'); card.style.removeProperty('--no');
+    if (e.type === 'pointercancel') return;
+    if (Math.abs(dx) < 10 && Math.abs(dy) < 10) duelChoose(idx);
+    else if (dx > 90) duelChoose(idx);
+    else if (dx < -90) duelChoose(1 - idx);
+  };
+  el.onpointerup = end;
+  el.onpointercancel = end;
+}
+
 function viewTonight() {
   const t = state.tonight;
   if (!t.who.length && active()) t.who = [active().id];
@@ -1458,7 +1636,7 @@ document.querySelector('.nav').addEventListener('click', (e) => {
 $('#settings-btn').addEventListener('click', openSettings);
 
 const fromHash = location.hash.slice(1);
-if (['taste', 'discover', 'tonight', 'together'].includes(fromHash)) state.tab = fromHash;
+if (TABS.includes(fromHash)) state.tab = fromHash;
 const joinHash = fromHash.match(/^join=([A-Za-z0-9]{5})$/);
 if (joinHash) {
   state.tab = 'together';

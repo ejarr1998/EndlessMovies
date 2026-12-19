@@ -143,12 +143,13 @@ function wantsLines(w, who) {
   return out;
 }
 
-function recommendPrompt({ people, count, moods = [], genres = [], refs = [], eras = [], discovery, maxRuntime, minYear, services, exclude }) {
+function recommendPrompt({ people, count, moods = [], genres = [], refs = [], duel = [], eras = [], discovery, maxRuntime, minYear, services, exclude }) {
   const together = people.length > 1;
   const constraints = [];
   if (moods.length) constraints.push(`Tonight's mood: ${moods.map((m) => MOODS[m]).join(' AND ')}. Every pick must satisfy ALL of these at once while still matching the fingerprint.`);
   if (genres.length) constraints.push(`They chose these genres for tonight, so every pick should belong to at least one: ${genres.join(', ')}. Inside that, still match on craft.`);
   if (refs.length) constraints.push(`Tonight they want something with the feel of these reference movies. Work out what they share in craft and deliver that; never recommend these titles:\n${refs.map(refBlock).join('\n')}`);
+  if (duel.length) constraints.push(`They just played a head-to-head game: shown two movies at a time, they picked the one that pulled them in more. Read the pattern in what won and what lost (pacing, tone, scale, structure, how dark or light, how talky or visual), not the plots. Recommend fresh movies that fit the winners' side of that pattern and say in "why" which choices pointed there. Never recommend any of these titles:\n${duel.map((d) => `- chose ${d.win.title} (${d.win.year || '?'}) over ${d.lose.title} (${d.lose.year || '?'})`).join('\n')}`);
   for (const p of people) if (p.wants) constraints.push(...wantsLines(p.wants, `${p.name}'s`));
   if (together && people.some((p) => p.wants)) constraints.push('Each person filled in their own choices separately. Find picks that honor both sets of choices at once; when they conflict, find the movie that bridges them and say how in for_each.');
   if (eras.length) constraints.push(`Only movies released in: ${eras.map((e) => `${ERAS[e][0]}-${ERAS[e][1]}`).join(' or ')}.`);

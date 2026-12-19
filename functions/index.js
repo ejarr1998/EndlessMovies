@@ -244,17 +244,18 @@ exports.starter = onCall({ secrets: [TMDB_KEY] }, async (req) => {
   const floor = classics ? '0000' : String(MIN_YEAR);
   const page = Math.max(1, Math.min(20, Number(req.data && req.data.page) || 1));
   const genre = Number(req.data && req.data.genre) || 0;
+  const en = req.data && req.data.lang === 'en' ? { with_original_language: 'en' } : {}; // face-off shows English-language films only
   if (genre && !Object.values(GENRE_IDS).includes(genre)) throw new HttpsError('invalid-argument', 'Unknown genre.');
   const t = tmdb();
   const since = classics ? undefined : `${MIN_YEAR}-01-01`;
   const [a, b] = await Promise.all(genre
     ? [
-      t.get('/discover/movie', { page, with_genres: genre, sort_by: 'vote_count.desc', 'vote_count.gte': 1500, 'primary_release_date.gte': since }),
-      t.get('/discover/movie', { page, with_genres: genre, sort_by: 'vote_average.desc', 'vote_count.gte': 2500, 'primary_release_date.gte': since }),
+      t.get('/discover/movie', { page, with_genres: genre, sort_by: 'vote_count.desc', 'vote_count.gte': 1500, 'primary_release_date.gte': since, ...en }),
+      t.get('/discover/movie', { page, with_genres: genre, sort_by: 'vote_average.desc', 'vote_count.gte': 2500, 'primary_release_date.gte': since, ...en }),
     ]
     : [
       t.get('/discover/movie', { page, sort_by: 'vote_count.desc', 'vote_count.gte': 3000, 'primary_release_date.gte': '1985-01-01', with_original_language: 'en' }),
-      t.get('/movie/top_rated', { page }),
+      en.with_original_language ? t.get('/discover/movie', { page, sort_by: 'vote_average.desc', 'vote_count.gte': 4000, with_original_language: 'en' }) : t.get('/movie/top_rated', { page }),
     ]);
   const cutoff = new Date(Date.now() - 120 * 24 * 3600 * 1000).toISOString().slice(0, 10);
   const seen = new Set();
@@ -310,6 +311,8 @@ async function loadRefs(uid, refs) {
 }
 
 const cleanMoods = (v) => (Array.isArray(v) ? v : []).filter((m) => P.MOODS[m]).slice(0, 4);
+const duelMovie = (m) => ({ id: Number(m && m.id) || 0, title: String((m && m.title) || '').slice(0, 80), year: Number(m && m.year) || null });
+const cleanDuel = (v) => (Array.isArray(v) ? v : []).filter((d) => d && d.win && d.lose && d.win.title && d.lose.title).slice(0, 12).map((d) => ({ win: duelMovie(d.win), lose: duelMovie(d.lose) }));
 const cleanGenres = (v) => (Array.isArray(v) ? v : []).filter((g) => P.GENRES.includes(g)).slice(0, 4);
 
 /**
@@ -324,11 +327,13 @@ async function runRecommend(uid, { people, data, region, myServices, serviceName
   const maxRuntime = Number(data.maxRuntime) > 0 ? Number(data.maxRuntime) : null;
   const useServices = !!data.useServices && myServices.length > 0;
   const refs = await loadRefs(uid, data.refs);
+  const duel = cleanDuel(data.duel);
   const wantGenres = new Set([...genres, ...people.flatMap((p) => (p.wants && p.wants.genres) || [])]);
-  const tonight = !!(moods.length || genres.length || refs.length || eras.length || discovery || maxRuntime || useServices || people.some((p) => p.wants));
+  const tonight = !!(duel.length || moods.length || genres.length || refs.length || eras.length || discovery || maxRuntime || useServices || people.some((p) => p.wants));
 
   const excludeIds = new Set((Array.isArray(data.exclude) ? data.exclude : []).map(Number));
   const excludeTitles = [];
+  for (const d of duel) for (const m of [d.win, d.lose]) { if (m.id) excludeIds.add(m.id); excludeTitles.push(`${m.title} (${m.year})`); }
   for (const r of [...refs, ...people.flatMap((p) => (p.wants && p.wants.refs) || [])]) { excludeIds.add(r.id); excludeTitles.push(`${r.title} (${r.year})`); }
   for (const p of people) {
     for (const f of p.favorites) { excludeIds.add(f.id); excludeTitles.push(`${f.title} (${f.year})`); }
@@ -339,7 +344,7 @@ async function runRecommend(uid, { people, data, region, myServices, serviceName
   const minYear = includeClassics ? null : MIN_YEAR;
   const count = tonight ? 18 : 14;
   const { system, user } = P.recommendPrompt({
-    people, count, moods, genres, refs, eras, discovery, maxRuntime,
+    people, count, moods, genres, refs, duel, eras, discovery, maxRuntime,
     minYear: eras.includes('classic') ? null : minYear,
     services: useServices ? serviceNames : [],
     exclude: [...new Set(excludeTitles)],
@@ -394,7 +399,7 @@ exports.recommend = onCall(withSecrets(), async (req) => {
   const people = [];
   for (const pid of ids) people.push(await maybeFingerprint(uid, await loadPerson(uid, pid)));
   const d = req.data || {};
-  const hasInput = ['moods', 'genres', 'refs'].some((k) => Array.isArray(d[k]) && d[k].length);
+  const hasInput = ['moods', 'genres', 'refs', 'duel'].some((k) => Array.isArray(d[k]) && d[k].length);
   if (!hasInput && people.every((p) => !p.fingerprint)) throw new HttpsError('failed-precondition', 'Pick a mood, genre or movie first.');
   const picks = await runRecommend(uid, {
     people, data,
