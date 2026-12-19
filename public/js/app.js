@@ -160,7 +160,7 @@ $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet' || e.
 
 function friendlyError(e) {
   const msg = e?.message || String(e);
-  if (/unauthenticated/i.test(msg)) return 'Signing you in, try again in a second.';
+  if (/unauthenticated|Sign in first/i.test(msg)) return 'Lost connection to your account for a moment. Tap Try again.';
   if (/resource-exhausted|Daily limit/i.test(msg)) return 'Daily limit reached. Try again tomorrow.';
   return msg.replace(/^FirebaseError:\s*/, '');
 }
@@ -463,8 +463,25 @@ function viewWelcome() {
       <input id="w-name" placeholder="Your first name" maxlength="30" autocomplete="given-name" required>
       <button class="btn big">Pick your favorites</button>
     </form>
+    ${auth.currentUser?.isAnonymous !== false ? `<div class="or-line"><span>or</span></div>
+    <button class="btn ghost big wide g-btn" data-google>${G_ICON}Sign in with Google</button>
+    <p class="muted small center">Have an account? Your profiles and taste come back.</p>` : ''}
   </section>`;
 }
+
+/** Google sign-in from anywhere: links a guest profile, or switches to an existing account and reloads its data. */
+async function signInGoogle() {
+  try {
+    const r = await linkGoogle();
+    if (r === 'switched') { toast('Signed in. Loading your profiles\u2026'); setTimeout(() => location.reload(), 500); return; }
+    toast('Signed in. Your profiles are saved to Google.');
+    render();
+  } catch (e) {
+    if (/popup-closed|cancelled-popup/.test(e?.code || '')) return;
+    toast(friendlyError(e));
+  }
+}
+document.addEventListener('click', (e) => { if (e.target.closest('[data-google]')) { closeSheet(); signInGoogle(); } });
 function bindWelcome(root) {
   $('#welcome-form', root).onsubmit = async (e) => { e.preventDefault(); await addPerson($('#w-name', root).value); };
 }
@@ -590,6 +607,7 @@ function bindTaste(root, p) {
     if (trait) openTraitSheet(p, Number(trait.dataset.trait));
     if (t.closest('#add-trait')) openAddTraitSheet(p);
     if (t.closest('#start-over')) openStartOver(p);
+    if (t.closest('[data-signinhide]')) { localStorage.setItem('kindred.signinHide', '1'); render(); }
   };
   if (!p.fingerprint && !state.building.has(p.id)) rebuildFingerprint(p);
   // Fingerprints from before style names existed get one quiet upgrade.
@@ -749,6 +767,11 @@ function viewTaste(p) {
       </div>
     </header>
 
+    ${auth.currentUser?.isAnonymous && !localStorage.getItem('kindred.signinHide') ? `<div class="signin-card">
+      <span><b>Keep your taste</b><small>Sign in so it's on every device and never lost.</small></span>
+      <button class="btn g-btn" data-google>${G_ICON}Sign in</button>
+      <button class="x" data-signinhide aria-label="Hide">\u00d7</button>
+    </div>` : ''}
     <div class="rail-head"><h3>Your fingerprint</h3></div>
     <div class="th-radar">${radar([{ traits: fp.traits, color: p.color }])}</div>
     <details class="fp-more"><summary>Why this fits you</summary><p>${esc(fp.summary)}</p></details>
@@ -1940,7 +1963,7 @@ async function openSettings() {
     <label class="toggle"><input type="checkbox" id="langs" ${state.settings.allLanguages ? 'checked' : ''}><span></span>Include movies not in English</label>
     <hr>
     <h2 class="sheet-title small">Account</h2>
-    ${isAnon ? `<p class="muted small">Link Google to keep your profiles on every device.</p><button class="btn ghost wide" id="google">Save with Google</button>`
+    ${isAnon ? `<p class="muted small">Link Google to keep your profiles on every device.</p><button class="btn ghost wide g-btn" data-google>${G_ICON}Sign in with Google</button>`
       : `<p class="muted small">Signed in as ${esc(auth.currentUser?.email || 'you')}.</p><button class="btn ghost wide" id="out">Sign out</button>`}
     ${state.people.length ? `<button class="btn danger wide top" id="del-person">Delete ${esc(active().name)}'s profile</button>` : ''}`,
   async (root) => {
@@ -1960,8 +1983,6 @@ async function openSettings() {
       clearStarters();
       toast(e.target.checked ? 'All languages are in the mix' : 'English-language movies only');
     };
-    const g = $('#google', root);
-    if (g) g.onclick = async () => { try { const r = await linkGoogle(); toast(r === 'linked' ? 'Saved to your Google account' : 'Switched to your Google account'); closeSheet(); } catch (e) { toast(friendlyError(e)); } };
     const o = $('#out', root);
     if (o) o.onclick = signOut;
     const d = $('#del-person', root);

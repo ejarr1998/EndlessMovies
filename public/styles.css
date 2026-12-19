@@ -925,3 +925,15 @@ a.btn:not(.ghost) { color: #07080f; }
 .settled .radar .shape, .settled .radar .pt, .settled .ref, .settled .formula .f, .settled .breakdown li, .settled .tile.fresh,
 .settled .fp-more p { animation: none !important; }
 .share-btn { gap: 8px; } .share-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* Google sign-in prompts */
+.or-line { display: flex; align-items: center; gap: 12px; margin: 22px 0 14px; color: var(--muted); font-size: 13px; }
+.or-line::before, .or-line::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.g-btn { gap: 10px; }
+.g-btn svg { width: 18px; height: 18px; }
+p.center { text-align: center; margin-top: 10px; }
+.signin-card { position: relative; display: flex; align-items: center; gap: 12px; margin: 22px 0 0; padding: 14px 40px 14px 16px; border-radius: 18px; background: var(--card); border: 1px solid var(--line-hi); }
+.signin-card span { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.signin-card b { font: 600 15px var(--sans); }
+.signin-card small { font-size: 13px; color: var(--muted); }
+.signin-card .btn { min-height: 40px; padding: 0 14px; flex: none; }
+.signin-card .x { position: absolute; top: 6px; right: 8px; width: 28px; height: 28px; color: var(--muted); font-size: 18px; }

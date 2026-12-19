@@ -60,6 +60,16 @@ const callables = {};
 /** Call a Cloud Function by name and return its data. */
 export async function call(name, data = {}, timeout = 540000) {
   callables[name] ||= fnMod.httpsCallable(functions, name, { timeout });
-  const res = await callables[name](data);
-  return res.data;
+  // Make sure there is a signed-in user (guests sign in anonymously) before calling.
+  if (!auth.currentUser) await ready();
+  try {
+    return (await callables[name](data)).data;
+  } catch (e) {
+    // A stale or missing sign-in token (seen on iPhone Safari after the app sits in the background):
+    // refresh the token, or sign in again, and retry once.
+    if (e?.code !== 'functions/unauthenticated') throw e;
+    if (auth.currentUser) await auth.currentUser.getIdToken(true).catch(() => {});
+    else await ready();
+    return (await callables[name](data)).data;
+  }
 }
