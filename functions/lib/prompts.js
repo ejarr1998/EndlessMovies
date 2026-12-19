@@ -93,13 +93,25 @@ const RECS_SCHEMA = obj({
 });
 
 const MOODS = {
-  tense: 'edge-of-the-seat tension (intensity 4 or 5)',
+  tense: 'edge-of-the-seat tension',
   smart: 'smart and talky, dense with sharp dialogue',
-  funny: 'easy and funny, low darkness, high humor',
-  heart: 'emotional, moving, something to feel',
+  funny: 'genuinely funny',
+  heart: 'emotional and moving, something to feel',
   mind: 'mind-bending, rewards close attention',
   dark: 'dark, gritty, morally grey',
   cozy: 'light, warm, comforting, low effort',
+  twisty: 'full of twists and reveals',
+  epic: 'big, sweeping, spectacular scale',
+  romantic: 'romantic at its core',
+  uplifting: 'uplifting and inspiring, leaves you buzzing',
+  scary: 'scary or creepy',
+  fast: 'fast-paced, no slow stretches',
+  slowburn: 'a patient slow burn that pays off',
+};
+const ERAS = { '80s': [1980, 1989], '90s': [1990, 1999], '00s': [2000, 2009], '10s': [2010, 2019], '20s': [2020, 2029], classic: [1900, 1979] };
+const DISCOVERY = {
+  popular: 'Favor well-known crowd-pleasers most people have heard of.',
+  gems: 'Only under-seen hidden gems: skip the obvious, famous titles.',
 };
 
 function fingerprintBlock(p) {
@@ -109,11 +121,14 @@ function fingerprintBlock(p) {
   return `${p.name}'s fingerprint: "${fp.headline}"\n${fp.summary}\nTraits:\n${traits}\nAvoid: ${(fp.avoid || []).join('; ') || 'nothing noted'}\nCoincidental genres to ignore: ${(fp.coincidences || []).join('; ') || 'none'}\nTheir favorites: ${favs}`;
 }
 
-function recommendPrompt({ people, count, mood, maxRuntime, services, exclude }) {
+function recommendPrompt({ people, count, moods = [], eras = [], discovery, maxRuntime, minYear, services, exclude }) {
   const together = people.length > 1;
   const constraints = [];
-  if (mood && MOODS[mood]) constraints.push(`Tonight's mood: ${MOODS[mood]}. Every pick must fit this mood while still matching the fingerprint.`);
+  if (moods.length) constraints.push(`Tonight's mood: ${moods.map((m) => MOODS[m]).join(' AND ')}. Every pick must satisfy ALL of these at once while still matching the fingerprint.`);
+  if (eras.length) constraints.push(`Only movies released in: ${eras.map((e) => `${ERAS[e][0]}-${ERAS[e][1]}`).join(' or ')}.`);
+  if (discovery && DISCOVERY[discovery]) constraints.push(DISCOVERY[discovery]);
   if (maxRuntime) constraints.push(`Runtime must be ${maxRuntime} minutes or less.`);
+  if (minYear) constraints.push(`Only movies released in ${minYear} or later.`);
   if (services && services.length) constraints.push(`Strongly prefer movies currently streaming in the US on: ${services.join(', ')}. Availability is verified afterwards, so suggest extra options.`);
   return {
     system: `You are Kindred's recommender.\n${CORE_IDEA}\nRecommend real, released feature films that match the viewer's fingerprint on craft. Range across genres, decades and countries: at least half the picks should come from a different genre than most of their favorites. Mix well-known titles with under-seen gems. Never recommend a movie only because it shares a subject, star or genre with a favorite.`,
@@ -122,7 +137,7 @@ function recommendPrompt({ people, count, mood, maxRuntime, services, exclude })
 }
 
 module.exports = {
-  CATEGORIES, MOODS,
+  CATEGORIES, MOODS, ERAS, DISCOVERY,
   ANALYSIS_SCHEMA, FINGERPRINT_SCHEMA, RECS_SCHEMA,
   analysisPrompt, fingerprintPrompt, recommendPrompt,
 };

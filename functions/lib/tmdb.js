@@ -55,6 +55,7 @@ function detail(m, region = 'US') {
     genres: (m.genres || []).map((g) => g.name),
     overview: m.overview || '',
     tagline: m.tagline || '',
+    imdbId: m.imdb_id || null,
     directors: crew.filter((c) => c.job === 'Director').map((c) => c.name),
     writers: crew.filter((c) => ['Screenplay', 'Writer'].includes(c.job)).map((c) => c.name).slice(0, 3),
     cast: cast.slice(0, 5).map((c) => c.name),

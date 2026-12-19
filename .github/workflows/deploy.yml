@@ -54,6 +54,7 @@ jobs:
         env:
           TMDB_KEY: ${{ secrets.TMDB_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OMDB_KEY: ${{ secrets.OMDB_KEY }}
         run: |
           sync() {
             name="$1"; value="$2"
@@ -65,6 +66,13 @@ jobs:
           }
           sync TMDB_KEY "$TMDB_KEY"
           sync ANTHROPIC_API_KEY "$ANTHROPIC_API_KEY"
+          # OMDb (Rotten Tomatoes scores) is optional: without a key, store "none" so functions still deploy.
+          if [ -n "$OMDB_KEY" ]; then
+            sync OMDB_KEY "$OMDB_KEY"
+          elif ! firebase functions:secrets:access OMDB_KEY --project "$PROJECT" >/dev/null 2>&1; then
+            printf 'none' | firebase functions:secrets:set OMDB_KEY --data-file=- --project "$PROJECT" --non-interactive --force
+            echo "OMDB_KEY: placeholder set (ratings off until a key is added)"
+          fi
 
       - name: Deploy hosting, functions and Firestore rules
         # A brand-new project can fail its first functions deploy while Google finishes

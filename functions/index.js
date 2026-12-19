@@ -17,14 +17,18 @@ const db = getFirestore();
 
 const TMDB_KEY = defineSecret('TMDB_KEY');
 const ANTHROPIC_API_KEY = defineSecret('ANTHROPIC_API_KEY');
+// Optional: OMDb key for Rotten Tomatoes / IMDb scores. The value "none" turns ratings off.
+const OMDB_KEY = defineSecret('OMDB_KEY');
 
 setGlobalOptions({ region: 'us-central1', maxInstances: 10 });
 
 const DAILY_CLAUDE_LIMIT = 120; // per signed-in user, protects the API bill
+const DETAIL_VERSION = 2; // bump when the cached detail shape changes
+const MIN_YEAR = 1980; // default floor for recommendations
 const DETAIL_TTL_MS = 3 * 24 * 3600 * 1000; // streaming availability changes, so refresh every few days
 const ANALYSIS_VERSION = 1; // bump to re-analyze every movie after a prompt change
 
-const withSecrets = (opts = {}) => ({ secrets: [TMDB_KEY, ANTHROPIC_API_KEY], timeoutSeconds: 540, memory: '512MiB', ...opts });
+const withSecrets = (opts = {}) => ({ secrets: [TMDB_KEY, ANTHROPIC_API_KEY, OMDB_KEY], timeoutSeconds: 540, memory: '512MiB', ...opts });
 const tmdb = () => makeTmdb(TMDB_KEY.value());
 
 // ---------- helpers ----------
@@ -72,17 +76,42 @@ async function claude(uid, args) {
   }
 }
 
+/** Rotten Tomatoes and IMDb scores from OMDb, when an OMDb key is configured. */
+async function omdbRatings(imdbId) {
+  let key = '';
+  try { key = OMDB_KEY.value(); } catch { /* secret not bound to this function */ }
+  if (!imdbId || !key || key === 'none') return null;
+  try {
+    const url = new URL('https://www.omdbapi.com/');
+    url.searchParams.set('i', imdbId);
+    url.searchParams.set('apikey', key);
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const j = await res.json();
+    if (j.Response === 'False') return null;
+    const rt = (j.Ratings || []).find((r) => r.Source === 'Rotten Tomatoes');
+    return {
+      rt: rt ? Number.parseInt(rt.Value, 10) : null,
+      imdb: j.imdbRating && j.imdbRating !== 'N/A' ? Number(j.imdbRating) : null,
+    };
+  } catch (err) {
+    logger.warn('OMDb lookup failed', err.message);
+    return null;
+  }
+}
+
 /** TMDB detail with Firestore cache. */
 async function getDetail(id, region = 'US') {
   const ref = db.doc(`movies/${id}`);
   const snap = await ref.get();
   const cached = snap.exists ? snap.data() : null;
-  if (cached && cached.detail && cached.detailRegion === region && Date.now() - (cached.detailAt || 0) < DETAIL_TTL_MS) {
+  if (cached && cached.detail && cached.detailVersion === DETAIL_VERSION && cached.detailRegion === region && Date.now() - (cached.detailAt || 0) < DETAIL_TTL_MS) {
     return cached.detail;
   }
   const raw = await tmdb().get(`/movie/${id}`, { append_to_response: 'credits,watch/providers' });
   const d = detail(raw, region);
-  await ref.set({ detail: d, detailAt: Date.now(), detailRegion: region }, { merge: true });
+  d.ratings = await omdbRatings(d.imdbId);
+  await ref.set({ detail: d, detailAt: Date.now(), detailRegion: region, detailVersion: DETAIL_VERSION }, { merge: true });
   return d;
 }
 
@@ -200,7 +229,9 @@ exports.search = onCall({ secrets: [TMDB_KEY] }, async (req) => {
 
 // Poster grid for the "tap 5 to 20 movies you love" picker.
 exports.starter = onCall({ secrets: [TMDB_KEY] }, async (req) => {
-  requireUser(req);
+  const uid = requireUser(req);
+  const settings = await db.doc(`users/${uid}`).get();
+  const floor = settings.exists && settings.get('includeClassics') ? '0000' : String(MIN_YEAR);
   const page = Math.max(1, Math.min(20, Number(req.data && req.data.page) || 1));
   const t = tmdb();
   const [top, pop] = await Promise.all([
@@ -214,7 +245,7 @@ exports.starter = onCall({ secrets: [TMDB_KEY] }, async (req) => {
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
     for (const m of [a[i], b[i]]) {
       // Only established movies people have actually seen: released a while ago, plenty of votes.
-      if (m && m.poster_path && !seen.has(m.id) && m.release_date && m.release_date <= cutoff && (m.vote_count || 0) >= 1500) { seen.add(m.id); merged.push(slim(m)); }
+      if (m && m.poster_path && !seen.has(m.id) && m.release_date && m.release_date <= cutoff && m.release_date.slice(0, 4) >= floor && (m.vote_count || 0) >= 1500) { seen.add(m.id); merged.push(slim(m)); }
     }
   }
   return { results: merged };
@@ -259,10 +290,12 @@ exports.recommend = onCall(withSecrets(), async (req) => {
   const people = [];
   for (const pid of ids) people.push(await ensureFingerprint(uid, await loadPerson(uid, pid)));
 
-  const mood = typeof data.mood === 'string' && P.MOODS[data.mood] ? data.mood : null;
+  const moods = (Array.isArray(data.moods) ? data.moods : data.mood ? [data.mood] : []).filter((m) => P.MOODS[m]).slice(0, 4);
+  const eras = (Array.isArray(data.eras) ? data.eras : []).filter((e) => P.ERAS[e]);
+  const discovery = P.DISCOVERY[data.discovery] ? data.discovery : null;
   const maxRuntime = Number(data.maxRuntime) > 0 ? Number(data.maxRuntime) : null;
   const useServices = !!data.useServices && myServices.length > 0;
-  const tonight = !!(mood || maxRuntime || useServices);
+  const tonight = !!(moods.length || eras.length || discovery || maxRuntime || useServices);
 
   const excludeIds = new Set((Array.isArray(data.exclude) ? data.exclude : []).map(Number));
   const excludeTitles = [];
@@ -273,8 +306,9 @@ exports.recommend = onCall(withSecrets(), async (req) => {
   for (const t of (Array.isArray(data.excludeTitles) ? data.excludeTitles : []).slice(0, 60)) excludeTitles.push(String(t).slice(0, 80));
 
   const serviceNames = useServices ? (userSnap.get('serviceNames') || []) : [];
+  const minYear = userSnap.exists && userSnap.get('includeClassics') ? null : MIN_YEAR;
   const count = tonight ? 18 : 14;
-  const { system, user } = P.recommendPrompt({ people, count, mood, maxRuntime, services: serviceNames, exclude: [...new Set(excludeTitles)] });
+  const { system, user } = P.recommendPrompt({ people, count, moods, eras, discovery, maxRuntime, minYear: eras.includes('classic') ? null : minYear, services: serviceNames, exclude: [...new Set(excludeTitles)] });
   const { picks } = await claude(uid, { system, user, schema: P.RECS_SCHEMA, effort: 'medium' });
 
   const verified = await mapLimit(picks, 6, async (pick) => {
@@ -292,6 +326,8 @@ exports.recommend = onCall(withSecrets(), async (req) => {
     if (!r || excludeIds.has(r.movie.id) || seen.has(r.movie.id)) return false;
     seen.add(r.movie.id);
     if (maxRuntime && r.movie.runtime && r.movie.runtime > maxRuntime + 5) return false;
+    if (minYear && !eras.includes('classic') && r.movie.year && r.movie.year < minYear) return false;
+    if (eras.length && r.movie.year && !eras.some((e) => r.movie.year >= P.ERAS[e][0] - 1 && r.movie.year <= P.ERAS[e][1] + 1)) return false;
     return true;
   });
 

@@ -24,14 +24,24 @@ const CAT = {
   lens: { name: 'Lens', color: '#b6ff5c' },
 };
 const MOODS = [
-  ['tense', 'Edge of my seat', 'Pulse up, no breathers', 'linear-gradient(135deg,#ff3d81,#7c5cff)'],
-  ['smart', 'Smart & talky', 'Sharp minds, sharper lines', 'linear-gradient(135deg,#22d3ee,#7c5cff)'],
-  ['funny', 'Easy & funny', 'Laughs, low stakes', 'linear-gradient(135deg,#fbbf24,#ff3d81)'],
+  ['tense', 'Edge of my seat', 'Pulse up', 'linear-gradient(135deg,#ff3d81,#7c5cff)'],
+  ['smart', 'Smart & talky', 'Sharp lines', 'linear-gradient(135deg,#22d3ee,#7c5cff)'],
+  ['funny', 'Funny', 'Actually laugh', 'linear-gradient(135deg,#fbbf24,#ff3d81)'],
   ['heart', 'Make me feel', 'Something that lands', 'linear-gradient(135deg,#f472b6,#fbbf24)'],
   ['mind', 'Mind-bending', 'Pay attention', 'linear-gradient(135deg,#7c5cff,#b6ff5c)'],
+  ['twisty', 'Twisty', 'Didn\u2019t see it coming', 'linear-gradient(135deg,#22d3ee,#ff3d81)'],
   ['dark', 'Dark & gritty', 'Morally grey', 'linear-gradient(135deg,#334155,#7c5cff)'],
+  ['fast', 'Fast-paced', 'No slow stretches', 'linear-gradient(135deg,#ff3d81,#fbbf24)'],
+  ['slowburn', 'Slow burn', 'Patient payoff', 'linear-gradient(135deg,#7c5cff,#334155)'],
+  ['epic', 'Big & epic', 'Spectacle', 'linear-gradient(135deg,#60a5fa,#7c5cff)'],
+  ['uplifting', 'Uplifting', 'Leave buzzing', 'linear-gradient(135deg,#b6ff5c,#22d3ee)'],
+  ['romantic', 'Romantic', 'Date night', 'linear-gradient(135deg,#ff3d81,#f472b6)'],
+  ['scary', 'Scary', 'Lights off', 'linear-gradient(135deg,#0f172a,#ff3d81)'],
   ['cozy', 'Cozy', 'Warm and easy', 'linear-gradient(135deg,#fbbf24,#22d3ee)'],
 ];
+const ERAS = [['80s', "'80s"], ['90s', "'90s"], ['00s', "'00s"], ['10s', "'10s"], ['20s', "'20s"]];
+const DISCOVERY = [['', 'Mix'], ['popular', 'Crowd-pleasers'], ['gems', 'Hidden gems']];
+const MAX_MOODS = 3;
 const RUNTIMES = [[100, 'Under 100 min'], [120, 'Under 2 hrs'], [0, 'Any length']];
 
 const state = {
@@ -40,7 +50,7 @@ const state = {
   activeId: localStorage.getItem('kindred.active') || null,
   tab: 'taste',
   recs: {}, // key -> { picks, loading, error }
-  tonight: { mood: null, maxRuntime: 120, who: [], useServices: true },
+  tonight: { moods: [], eras: [], discovery: '', maxRuntime: 120, who: [], useServices: true },
   together: [],
   pickerOpen: false,
   building: new Set(), // person ids whose fingerprint is being rebuilt
@@ -175,12 +185,10 @@ function maybeRefine(personIds) {
 const isSaved = (pid, id) => !!personById(pid)?.watchlist?.[id];
 
 function watchEntry(m, pick = {}) {
-  const where = [...(m.providers?.stream || []), ...(m.providers?.free || [])];
   return {
     id: m.id, title: m.title, year: m.year ?? null, poster: m.poster ?? null, runtime: m.runtime ?? null,
-    why: pick.why || '', matched: pick.matched || [], link: m.providers?.link || null,
-    where: where.filter((pv, i) => !where.slice(0, i).some((q) => pv.name.startsWith(q.name))).slice(0, 4),
-    addedAt: Date.now(),
+    why: pick.why || '', matched: pick.matched || [], cast: (m.cast || []).slice(0, 3),
+    director: m.directors?.[0] || null, ratings: m.ratings || null, addedAt: Date.now(),
   };
 }
 
@@ -610,36 +618,42 @@ async function openMovieSheet(p, id) {
 }
 
 // Recommendation cards (shared by Discover, Tonight, Together)
+function scores(m, match) {
+  const r = m.ratings || {};
+  return `<div class="scores">
+    ${match ? `<span class="pill match-pill">${match}% match</span>` : ''}
+    ${r.rt != null ? `<span class="pill rt ${r.rt >= 60 ? 'fresh' : 'rotten'}" title="Rotten Tomatoes">🍅 ${r.rt}%</span>` : ''}
+    ${r.imdb != null ? `<span class="pill imdb" title="IMDb">IMDb ${r.imdb.toFixed(1)}</span>` : ''}
+  </div>`;
+}
+
 function recCard(pick, i, personIds) {
   const m = pick.movie;
   const fbState = pick._fb ?? (personById(personIds[0])?.feedback?.[m.id]?.v || 0);
-  const allWhere = pick.onYourServices?.length ? pick.onYourServices : (m.providers.stream.length ? m.providers.stream : m.providers.free);
-  // "Netflix" and "Netflix Standard with Ads" are one service to a viewer: show one logo.
-  const where = allWhere.filter((pv, i) => !allWhere.slice(0, i).some((q) => pv.name.startsWith(q.name)));
+  const saved = personIds.every((pid) => isSaved(pid, m.id));
   const fresh = !pick._seen;
   pick._seen = true; // animate each card in once, not on every re-render
+  const meta = [m.year, m.runtime ? `${m.runtime} min` : '', m.genres.slice(0, 2).join(' / ')].filter(Boolean).map(esc).join(' · ');
   return `
   <article class="rec ${fresh ? '' : 'seen'}" style="animation-delay:${Math.min(i % 10, 8) * 60}ms">
-    ${m.backdrop || m.poster ? `<div class="bg" style="background-image:url('${m.backdrop || m.poster}')"></div>` : ''}
-    <div class="rec-poster">${m.poster ? `<img loading="lazy" src="${m.poster}" alt="${esc(m.title)}">` : ''}<span class="gauge" style="--m:${pick.match}"><b>${pick.match}</b></span></div>
-    <div class="rec-body">
-      <h3>${esc(m.title)} <small>${m.year ?? ''}</small></h3>
-      <div class="meta">${[m.runtime ? `${m.runtime} min` : '', m.genres.slice(0, 2).join(' / '), m.directors[0] ? `dir. ${m.directors[0]}` : ''].filter(Boolean).map(esc).join(' · ')}</div>
-      <p class="why">${esc(pick.why)}</p>
-      ${pick.for_each?.length ? `<ul class="for-each">${pick.for_each.map((x) => { const pp = state.people.find((q) => q.name === x.person); return `<li style="--c:${pp?.color || '#aaa'}"><b>${esc(x.person)}:</b> ${esc(x.reason)}</li>`; }).join('')}</ul>` : ''}
-      <div class="matched">${pick.matched.map((t) => `<span>${esc(t)}</span>`).join('')}</div>
-      <div class="where">
-        ${pick.unavailable ? '<span class="muted small">Not on your services</span>' : ''}
-        ${where.slice(0, 4).map((pv) => `<img src="${pv.logo}" alt="${esc(pv.name)}" title="${esc(pv.name)}">`).join('')}
-        ${!where.length && !pick.unavailable ? '<span class="muted small">Rent or buy</span>' : ''}
-        ${m.providers.link ? `<a class="link small" href="${m.providers.link}" target="_blank" rel="noopener">Where to watch</a>` : ''}
+    <div class="rec-hero">
+      ${m.backdrop || m.poster ? `<div class="bg" style="background-image:url('${m.backdrop || m.poster}')"></div>` : ''}
+      ${m.poster ? `<img class="rec-poster" loading="lazy" src="${m.poster}" alt="${esc(m.title)}">` : ''}
+      <div class="rec-head">
+        <h3>${esc(m.title)}</h3>
+        <div class="meta">${meta}</div>
+        ${scores(m, pick.match)}
       </div>
-      <div class="fb" data-pick="${i}">
-        <button class="save ${personIds.every((pid) => isSaved(pid, m.id)) ? 'on' : ''}" data-save aria-label="Watch later">${personIds.every((pid) => isSaved(pid, m.id)) ? '✓ Saved' : '+ Watch later'}</button>
-        <button class="${fbState > 0 ? 'on' : ''}" data-v="1" aria-label="More like this">👍</button>
-        <button class="${fbState < 0 ? 'on' : ''}" data-v="-1" aria-label="Not for me">👎</button>
-        <button class="${fbState === 2 ? 'on' : ''}" data-v="2" aria-label="Seen it and loved it">Seen, loved it</button>
-      </div>
+    </div>
+    <p class="why">${esc(pick.why)}</p>
+    ${pick.for_each?.length ? `<ul class="for-each">${pick.for_each.map((x) => { const pp = state.people.find((q) => q.name === x.person); return `<li style="--c:${pp?.color || '#aaa'}"><b>${esc(x.person)}:</b> ${esc(x.reason)}</li>`; }).join('')}</ul>` : ''}
+    <p class="cast">${m.cast?.length ? `<span>Starring</span> ${m.cast.slice(0, 3).map(esc).join(', ')}` : ''}${m.directors?.[0] ? `${m.cast?.length ? '<i></i>' : ''}<span>Dir.</span> ${esc(m.directors[0])}` : ''}</p>
+    <div class="matched">${pick.matched.map((t) => `<span>${esc(t)}</span>`).join('')}</div>
+    <div class="fb" data-pick="${i}">
+      <button class="save ${saved ? 'on' : ''}" data-save>${saved ? '✓ Saved' : '+ Watch later'}</button>
+      <button class="${fbState > 0 ? 'on' : ''}" data-v="1" aria-label="More like this">👍</button>
+      <button class="${fbState < 0 ? 'on' : ''}" data-v="-1" aria-label="Not for me">👎</button>
+      <button class="${fbState === 2 ? 'on' : ''}" data-v="2" aria-label="Seen it and loved it">Seen it ♥</button>
     </div>
   </article>`;
 }
@@ -742,9 +756,9 @@ function viewLater(p, saved) {
       ${w.poster ? `<img src="${w.poster}" alt="${esc(w.title)}">` : '<span class="noimg"></span>'}
       <div class="later-body">
         <h3>${esc(w.title)} <small>${w.year ?? ''}${w.runtime ? ` · ${w.runtime} min` : ''}</small></h3>
+        ${scores({ ratings: w.ratings })}
         ${w.why ? `<p class="why">${esc(w.why)}</p>` : ''}
-        <div class="where">${(w.where || []).map((pv) => `<img src="${pv.logo}" alt="${esc(pv.name)}" title="${esc(pv.name)}">`).join('')}
-          ${w.link ? `<a class="link small" href="${w.link}" target="_blank" rel="noopener">Where to watch</a>` : ''}</div>
+        ${w.cast?.length ? `<p class="cast"><span>Starring</span> ${w.cast.map(esc).join(', ')}</p>` : ''}
         <div class="fb">
           <button data-watched="${w.id}">Watched, loved it</button>
           <button data-unsave="${w.id}" aria-label="Remove">Remove</button>
@@ -766,16 +780,22 @@ function viewTonight() {
   const t = state.tonight;
   if (!t.who.length && active()) t.who = [active().id];
   const allReady = state.people.filter((p) => t.who.includes(p.id)).every((p) => p.favorites.length >= MIN_FAVS);
-  const key = `tonight:${[...t.who].sort().join('+')}:${t.mood}:${t.maxRuntime}:${t.useServices}`;
-  currentRecs = { key, params: { personIds: t.who, mood: t.mood, maxRuntime: t.maxRuntime || null, useServices: t.useServices } };
+  const key = `tonight:${[...t.who].sort().join('+')}:${t.moods.join(',')}:${t.eras.join(',')}:${t.discovery}:${t.maxRuntime}:${t.useServices}`;
+  currentRecs = { key, params: { personIds: t.who, moods: t.moods, eras: t.eras, discovery: t.discovery || null, maxRuntime: t.maxRuntime || null, useServices: t.useServices } };
+  const eras = state.settings.includeClassics ? [['classic', 'Pre-\u201980'], ...ERAS] : ERAS;
   const services = state.settings.serviceNames || [];
   return `
   <section class="tonight">
     <header class="section-head reveal"><h1>What are we watching <em>tonight?</em></h1></header>
     <div class="label">Who's watching</div>
     <div class="chips" id="t-who">${state.people.map((p) => `<button class="chip person ${t.who.includes(p.id) ? 'on' : ''}" data-who="${p.id}" style="--c:${p.color}"><span class="dot"></span>${esc(p.name)}</button>`).join('')}</div>
-    <div class="label">Mood</div>
-    <div class="mood-grid" id="t-mood">${MOODS.map(([k, v, sub, g]) => `<button class="mood ${t.mood === k ? 'on' : ''}" data-mood="${k}" style="--g:${g}"><span>${v}</span><small>${sub}</small></button>`).join('')}</div>
+    <div class="label">Mood <span class="hint-inline">pick up to ${MAX_MOODS}, they combine</span></div>
+    <div class="mood-grid" id="t-mood">${MOODS.map(([k, v, sub, g]) => `<button class="mood ${t.moods.includes(k) ? 'on' : ''}" data-mood="${k}" style="--g:${g}"><span>${v}</span><small>${sub}</small>${t.moods.includes(k) ? `<i class="ord">${t.moods.indexOf(k) + 1}</i>` : ''}</button>`).join('')}</div>
+    ${t.moods.length > 1 ? `<p class="combo">${t.moods.map((k) => esc(MOODS.find((m) => m[0] === k)[1])).join(' <b>+</b> ')}</p>` : ''}
+    <div class="label">Era <span class="hint-inline">any if none picked</span></div>
+    <div class="chips" id="t-era">${eras.map(([k, v]) => `<button class="chip ${t.eras.includes(k) ? 'on' : ''}" data-era="${k}">${v}</button>`).join('')}</div>
+    <div class="label">Familiar or fresh</div>
+    <div class="seg" id="t-disc">${DISCOVERY.map(([k, v]) => `<button class="${t.discovery === k ? 'on' : ''}" data-disc="${k}">${v}</button>`).join('')}</div>
     <div class="label">Time</div>
     <div class="seg" id="t-rt">${RUNTIMES.map(([k, v]) => `<button class="${t.maxRuntime === k ? 'on' : ''}" data-rt="${k}">${v}</button>`).join('')}</div>
     <div class="label">Streaming</div>
@@ -793,7 +813,17 @@ function bindTonight(root) {
     const w = e.target.closest('[data-who]');
     if (w) { const id = w.dataset.who; t.who = t.who.includes(id) ? t.who.filter((x) => x !== id) : [...t.who, id]; render(); return; }
     const m = e.target.closest('[data-mood]');
-    if (m) { t.mood = t.mood === m.dataset.mood ? null : m.dataset.mood; render(); return; }
+    if (m) {
+      const k = m.dataset.mood;
+      if (t.moods.includes(k)) t.moods = t.moods.filter((x) => x !== k);
+      else if (t.moods.length >= MAX_MOODS) { toast(`Up to ${MAX_MOODS} moods at once`); return; }
+      else t.moods = [...t.moods, k];
+      render(); return;
+    }
+    const er = e.target.closest('[data-era]');
+    if (er) { const k = er.dataset.era; t.eras = t.eras.includes(k) ? t.eras.filter((x) => x !== k) : [...t.eras, k]; render(); return; }
+    const di = e.target.closest('[data-disc]');
+    if (di) { t.discovery = di.dataset.disc; render(); return; }
     const r = e.target.closest('[data-rt]');
     if (r) { t.maxRuntime = Number(r.dataset.rt); render(); return; }
     base(e);
@@ -869,6 +899,9 @@ async function openSettings() {
     <div id="svc" class="svc-grid"><div class="loading-row">Loading services…</div></div>
     <button class="btn big wide top" id="svc-save">Save</button>
     <hr>
+    <h2 class="sheet-title small">Recommendations</h2>
+    <label class="toggle"><input type="checkbox" id="classics" ${state.settings.includeClassics ? 'checked' : ''}><span></span>Include movies before 1980</label>
+    <hr>
     <h2 class="sheet-title small">Account</h2>
     ${isAnon ? `<p class="muted small">Your profiles live on this device. Link Google to keep them and use them on another phone.</p><button class="btn ghost wide" id="google">Save with Google</button>`
       : `<p class="muted small">Signed in as ${esc(auth.currentUser?.email || 'you')}.</p><button class="btn ghost wide" id="out">Sign out</button>`}
@@ -887,6 +920,13 @@ async function openSettings() {
       state.tonight.useServices = on.length > 0;
       closeSheet();
       toast('Saved');
+    };
+    $('#classics', root).onchange = async (e) => {
+      await F.setDoc(uidRef(), { includeClassics: e.target.checked }, { merge: true });
+      for (const k of Object.keys(state.recs)) delete state.recs[k];
+      persistRecs();
+      starterCache.page = 0; starterCache.items = [];
+      toast(e.target.checked ? 'Classics are back in the mix' : 'Only 1980 and later from now on');
     };
     const g = $('#google', root);
     if (g) g.onclick = async () => { try { const r = await linkGoogle(); toast(r === 'linked' ? 'Saved to your Google account' : 'Switched to your Google account'); closeSheet(); } catch (e) { toast(friendlyError(e)); } };
@@ -928,3 +968,21 @@ try {
 }
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
+// Install as an app: Chrome/Android hands us a prompt; iPhone needs Share > Add to Home Screen.
+let installPrompt = null;
+const installBtn = $('#install-btn');
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; installBtn.hidden = false; });
+window.addEventListener('appinstalled', () => { installBtn.hidden = true; toast('Kindred is on your home screen'); });
+if (!standalone && /iphone|ipad/i.test(navigator.userAgent)) installBtn.hidden = false;
+installBtn.addEventListener('click', async () => {
+  if (installPrompt) {
+    installPrompt.prompt();
+    await installPrompt.userChoice;
+    installPrompt = null;
+    installBtn.hidden = true;
+  } else {
+    openSheet(`<h2 class="sheet-title">Install Kindred</h2><p>Tap the <b>Share</b> button in Safari, then <b>Add to Home Screen</b>. Kindred opens full screen like any other app.</p><button class="btn big wide top" data-close>Got it</button>`);
+  }
+});
