@@ -84,6 +84,7 @@ const state = {
   pickerOpen: false,
   building: new Set(), // person ids whose fingerprint is being rebuilt
   discoverView: 'picks', // 'picks' | 'later'
+  tonightView: 'build', // 'build' | 'results'
 };
 
 // Recommendations survive a refresh: they're kept on this device until replaced.
@@ -110,8 +111,9 @@ function toast(msg, ms = 2600) {
   toast.t = setTimeout(() => el.classList.remove('show'), ms);
 }
 
-function openSheet(html, onMount) {
+function openSheet(html, onMount, cls = '') {
   const sheet = $('#sheet');
+  $('.sheet-panel', sheet).className = `sheet-panel ${cls}`;
   $('#sheet-body').innerHTML = html;
   sheet.hidden = false;
   requestAnimationFrame(() => sheet.classList.add('open'));
@@ -335,7 +337,7 @@ function render() {
   }
   if (state.tab === 'discover') paint(view, `discover:${p.id}:${state.discoverView}`, viewDiscover(p), (v) => bindDiscover(v, p));
   if (state.tab === 'duel') { const d = state.duel; paint(view, `duel:${d.phase}:${d.round || 0}:${d.pair ? d.pair[0].id : ''}:${d.key || ''}`, viewDuel(), bindDuel); }
-  if (state.tab === 'tonight') paint(view, 'tonight', viewTonight(), bindTonight);
+  if (state.tab === 'tonight') paint(view, `tonight:${state.tonightView}`, viewTonight(), bindTonight);
   if (state.tab === 'together') paint(view, `together:${state.live.code || ''}:${state.togetherLocal}`, viewTogether(), bindTogether);
 }
 
@@ -779,37 +781,40 @@ const quickLinks = (m) => `<div class="quick">
 const nameColor = (name) => state.people.find((q) => q.name === name)?.color
   || Object.values(state.live.doc?.members || {}).find((m) => m.name === name)?.color || '#aaa';
 
-function recCard(pick, i, personIds) {
+const fmtRuntime = (n) => (n ? (n >= 60 ? `${Math.floor(n / 60)}h${n % 60 ? ` ${n % 60}m` : ''}` : `${n}m`) : '');
+const pickMeta = (m) => [m.year, fmtRuntime(m.runtime), m.genres?.[0]].filter(Boolean).map(esc).join(' \u00b7 ');
+const fbOf = (pick, personIds) => pick._fb ?? (personById(personIds[0])?.feedback?.[pick.movie.id]?.v || 0);
+
+/** The top pick, full width: backdrop, title, match, one-line why, and the main actions. */
+function heroCard(pick, i, personIds) {
   const m = pick.movie;
-  const fbState = pick._fb ?? (personById(personIds[0])?.feedback?.[m.id]?.v || 0);
   const saved = personIds.every((pid) => isSaved(pid, m.id));
-  const fresh = !pick._seen;
-  pick._seen = true; // animate each card in once, not on every re-render
-  const meta = [m.year, m.runtime ? `${m.runtime} min` : '', m.genres.slice(0, 2).join(' / ')].filter(Boolean).map(esc).join(' · ');
   return `
-  <article class="rec ${fresh ? '' : 'seen'}" style="animation-delay:${Math.min(i % 10, 8) * 60}ms">
-    <div class="rec-hero">
-      ${m.backdrop || m.poster ? `<div class="bg" style="background-image:url('${m.backdrop || m.poster}')"></div>` : ''}
-      ${m.poster ? `<img class="rec-poster" loading="lazy" src="${m.poster}" alt="${esc(m.title)}">` : ''}
-      <div class="rec-head">
-        <h3>${esc(m.title)}</h3>
-        <div class="meta">${meta}</div>
-        ${scores(m, pick.match)}
+  <article class="tp" data-open="${i}">
+    <div class="tp-bg" style="background-image:url('${m.backdrop || m.poster}')"></div>
+    <div class="tp-c">
+      <div class="tp-tag">${personIds.length > 1 ? 'Top pick for you both' : 'Top pick for you'}</div>
+      <h2>${esc(m.title)}</h2>
+      <div class="tp-meta">${pick.match ? `<b class="match">${pick.match}% match</b><i></i>` : ''}${pickMeta(m)}</div>
+      <p class="tp-why">${esc(pick.why)}</p>
+      ${pick.unavailable ? '<p class="unavail">Not on your services</p>' : ''}
+      <div class="tp-acts">
+        <a class="btn" href="${stremioUrl(m)}">${S_ICON}Stremio</a>
+        <button class="btn ghost ${saved ? 'on' : ''}" data-save="${i}">${I.save(saved)}${saved ? 'Saved' : 'Save'}</button>
+        <button class="btn ghost ic" data-open="${i}" aria-label="More about ${esc(m.title)}">${icon('<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>')}</button>
       </div>
-      ${quickLinks(m)}
-    </div>
-    <p class="why">${esc(pick.why)}</p>
-    ${pick.unavailable ? '<p class="unavail">Not on your services</p>' : ''}
-    ${pick.for_each?.length ? `<ul class="for-each">${pick.for_each.map((x) => { return `<li style="--c:${nameColor(x.person)}"><b>${esc(x.person)}:</b> ${esc(x.reason)}</li>`; }).join('')}</ul>` : ''}
-    <p class="cast">${m.cast?.length ? `<span>Starring</span> ${m.cast.slice(0, 3).map(esc).join(', ')}` : ''}${m.directors?.[0] ? `${m.cast?.length ? '<i></i>' : ''}<span>Dir.</span> ${esc(m.directors[0])}` : ''}</p>
-    <div class="matched">${pick.matched.map((t) => `<span>${esc(t)}</span>`).join('')}</div>
-    <div class="fb" data-pick="${i}">
-      <button class="save ${saved ? 'on' : ''}" data-save>${I.save(saved)}${saved ? 'Saved' : 'Save'}</button>
-      <button class="${fbState > 0 ? 'on' : ''}" data-v="1" aria-label="More like this">${I.up(fbState > 0)}</button>
-      <button class="${fbState < 0 ? 'on' : ''}" data-v="-1" aria-label="Not for me">${I.down(fbState < 0)}</button>
-      <button class="${fbState === 2 ? 'on' : ''}" data-v="2" aria-label="Seen it and loved it">${I.heart(fbState === 2)}Seen it</button>
     </div>
   </article>`;
+}
+function posterTile(pick, i, personIds) {
+  const m = pick.movie;
+  const saved = personIds.every((pid) => isSaved(pid, m.id));
+  const fresh = !pick._seen;
+  pick._seen = true;
+  return `<button class="tile ${fresh ? 'fresh' : ''}" data-open="${i}" style="--i:${Math.min(i, 8)}">
+    <span class="tile-art">${m.poster ? `<img src="${m.poster}" alt="" loading="lazy">` : ''}${pick.match ? `<span class="badge">${pick.match}%</span>` : ''}${saved ? `<span class="saved-dot">${I.save(true)}</span>` : ''}</span>
+    <span class="tile-t">${esc(m.title)}</span><span class="tile-m">${m.year || ''}</span>
+  </button>`;
 }
 
 /** Posters already on this device, for the full-screen search animation. */
@@ -821,36 +826,79 @@ function scanPosters(who) {
   ];
   return [...new Set(urls.filter(Boolean))].slice(0, 40);
 }
-function recList(key, params, emptyText, { more = true } = {}) {
+function recList(key, params, emptyText, { more = true, railTitle = 'More picks' } = {}) {
   const r = state.recs[key];
   if (!r) return emptyText ? `<div class="empty">${emptyText}</div>` : '';
   const ids = params.personIds;
   const who = ids.map(personById).filter(Boolean);
+  if (r.loading && !r.picks.length) return matcher(who, r.t0, scanPosters(who));
+  const [top, ...rest] = r.picks;
   return `
     ${r.error ? `<p class="error">${esc(r.error)} <button class="link" data-go>Try again</button></p>` : ''}
-    <div class="recs">${r.picks.map((pk, i) => recCard(pk, i, ids)).join('')}</div>
-    ${r.loading ? (r.picks.length ? `<div class="more-wait"><span class="dots"><i></i><i></i><i></i></span>${cycle(['Finding more', 'Checking each one', 'Almost there'], { ms: 6000, t0: r.t0, once: true })}</div>` : matcher(who, r.t0, scanPosters(who)))
-      : r.picks.length && more ? '<button class="btn ghost wide" data-more>More picks</button>' : !r.picks.length && !r.error ? '<div class="empty">Nothing fit every filter. Loosen one and try again.</div>' : ''}`;
+    ${top ? heroCard(top, 0, ids) : ''}
+    ${rest.length || (more && top) ? `<div class="rail-head"><h3>${railTitle}</h3><span>${r.picks.length}</span></div>
+    <div class="rail">${rest.map((pk, i) => posterTile(pk, i + 1, ids)).join('')}
+      ${r.loading ? `<div class="tile more-tile loading"><span class="dots"><i></i><i></i><i></i></span><span>Finding more</span></div>`
+        : more ? `<button class="tile more-tile" data-more>${icon('<path d="M12 5v14M5 12h14"/>')}<span>More picks</span></button>` : ''}
+    </div>` : ''}
+    ${!r.loading && !r.picks.length && !r.error ? '<div class="empty">Nothing fit every filter. Loosen one and try again.</div>' : ''}`;
+}
+
+/** Full details for one pick, in a tall sheet. */
+function openPick(key, i) {
+  const r = state.recs[key];
+  const pick = r?.picks[i];
+  if (!pick) return;
+  const ids = currentRecs.params.personIds;
+  const m = pick.movie;
+  const draw = (root) => {
+    const saved = ids.every((pid) => isSaved(pid, m.id));
+    const fb = fbOf(pick, ids);
+    root.innerHTML = `
+    <div class="pk-bd" style="background-image:url('${m.backdrop || m.poster}')"><button class="pk-x" data-close aria-label="Close">${icon('<path d="M6 6l12 12M18 6 6 18"/>')}</button></div>
+    <div class="pk-hd">${m.poster ? `<img src="${m.poster}" alt="">` : ''}<div><h2>${esc(m.title)}</h2><div class="pk-meta">${pick.match ? `<b class="match">${pick.match}% match</b> \u00b7 ` : ''}${pickMeta(m)}</div></div></div>
+    <div class="pk-acts">
+      <a class="btn" href="${stremioUrl(m)}">${S_ICON}Stremio</a>
+      <button class="btn ghost ${saved ? 'on' : ''}" data-psave>${I.save(saved)}${saved ? 'Saved' : 'Save'}</button>
+      <a class="btn ghost" href="${googleUrl(m)}" target="_blank" rel="noopener">${G_ICON}Google</a>
+    </div>
+    <div class="pk-blk"><h3>Why you</h3><p>${esc(pick.why)}</p>
+      ${pick.for_each?.length ? `<ul class="for-each">${pick.for_each.map((x) => `<li style="--c:${nameColor(x.person)}"><b>${esc(x.person)}:</b> ${esc(x.reason)}</li>`).join('')}</ul>` : ''}</div>
+    ${pick.matched?.length ? `<div class="pk-blk"><h3>Your traits in it</h3><div class="pk-traits">${pick.matched.map((t) => `<span>${esc(t)}</span>`).join('')}</div></div>` : ''}
+    ${m.cast?.length || m.directors?.length ? `<div class="pk-blk"><h3>Cast</h3><p class="pk-cast">${(m.cast || []).slice(0, 4).map(esc).join(', ')}${m.directors?.[0] ? `<br><span>Directed by ${esc(m.directors[0])}</span>` : ''}</p></div>` : ''}
+    ${m.overview ? `<div class="pk-blk"><h3>The story</h3><p class="pk-ov">${esc(m.overview)}</p></div>` : ''}
+    <div class="pk-fb">
+      <button class="${fb > 0 ? 'on' : ''}" data-pfb="1">${I.up(fb > 0)}More like this</button>
+      <button class="${fb < 0 ? 'on' : ''}" data-pfb="-1">${I.down(fb < 0)}Not for me</button>
+      <button class="${fb === 2 ? 'on' : ''}" data-pfb="2">${I.heart(fb === 2)}Seen it, loved it</button>
+    </div>`;
+    root.onclick = async (e) => {
+      if (e.target.closest('[data-psave]')) { await toggleSaved(ids, m, pick); draw(root); return; }
+      const b = e.target.closest('[data-pfb]');
+      if (b) {
+        const v = Number(b.dataset.pfb);
+        if (v === 2) await addSeenFavorite(ids, pick); else await giveFeedback(ids, pick, v);
+        draw(root);
+      }
+    };
+  };
+  openSheet('', draw, 'pick');
 }
 
 let currentRecs = null; // { key, params }
 function bindRecs(root) {
   root.onclick = async (e) => {
-    if (e.target.closest('[data-more]') && currentRecs) loadRecs(currentRecs.key, currentRecs.params, true);
-    if (e.target.closest('[data-go]') && currentRecs) loadRecs(currentRecs.key, currentRecs.params);
+    if (e.target.closest('a')) return;
+    if (e.target.closest('[data-more]') && currentRecs) { loadRecs(currentRecs.key, currentRecs.params, true); return; }
+    if (e.target.closest('[data-go]') && currentRecs) { loadRecs(currentRecs.key, currentRecs.params); return; }
     const saveBtn = e.target.closest('[data-save]');
     if (saveBtn && currentRecs) {
-      const pick = state.recs[currentRecs.key].picks[Number(saveBtn.parentElement.dataset.pick)];
+      const pick = state.recs[currentRecs.key].picks[Number(saveBtn.dataset.save)];
       await toggleSaved(currentRecs.params.personIds, pick.movie, pick);
       return;
     }
-    const fbBtn = e.target.closest('.fb button');
-    if (fbBtn && currentRecs) {
-      const pick = state.recs[currentRecs.key].picks[Number(fbBtn.parentElement.dataset.pick)];
-      const v = Number(fbBtn.dataset.v);
-      if (v === 2) await addSeenFavorite(currentRecs.params.personIds, pick);
-      else await giveFeedback(currentRecs.params.personIds, pick, v);
-    }
+    const open = e.target.closest('[data-open]');
+    if (open && currentRecs) { openPick(currentRecs.key, Number(open.dataset.open)); return; }
     if (e.target.closest('#to-settings')) openSettings();
   };
 }
@@ -1214,40 +1262,89 @@ function bindDuelSide(el) {
   el.onpointercancel = end;
 }
 
+// ---------- Tonight: start from a vibe or build your own, then results on their own screen ----------
+const TMDB_POSTER = (f) => `https://image.tmdb.org/t/p/w342/${f}`;
+const VIBES = [
+  ['Smart & talky', 'Deals, rooms, sharp lines', { moods: ['smart'] }, ['xNXYXJ3XNC9o5wxDF2ImZ9b2es.jpg', 'm5x8D0bZ3eKqIVWZ5y7TnZ2oTVg.jpg', 'hhkW4yVIGo8Bee3UITKvqOvhNMG.jpg']],
+  ['Fast & funny', 'Comedies that never sit still', { moods: ['fast', 'funny'] }, ['ek8e8txUyUwd2BNqj6lFEerJfbq.jpg', 'clq4So9spa9cXk3MZy2iMdqkxP2.jpg', '8v3Sqv9UcIUC4ebmpKWROqPBINZ.jpg']],
+  ['Edge of my seat', 'Pulse up, no breathers', { moods: ['tense'] }, ['uhviyknTT5cEQXbn6vWIqfM4vGm.jpg', 'lz8vNyXeidqqOdJW9ZjnDAMb5Vr.jpg', 'umSVjVdbVwtx5ryCA2QXL44Durm.jpg']],
+  ['Dark & gritty', 'Morally grey, all teeth', { moods: ['dark'] }, ['191nKfP0ehp3uIvWqgPbFmI4lv9.jpg', '6d5XOczc226jECq0LIX0siKtgHR.jpg', 'j9HrX8f7GbZQm1BrBiR40uFQZSb.jpg']],
+  ['Mind-bending', 'Pay attention', { moods: ['mind', 'twisty'] }, ['ljsZTbVsrQSqZgWeep2B1QiDKuh.jpg', 'pEzNVQfdzYDzVK0XqxERIw2x2se.jpg', 'nzlv62aC0octS5AklAiWpXLX9Z0.jpg']],
+  ['Feel-good', 'You\u2019ll leave smiling', { themes: ['feelgood'] }, ['zXLXaepIBvFVLU25DH3wv4IPSbe.jpg', '1OJ9vkD5xPt3skC6KguyXAgagRZ.jpg', '2FC9L9MrjBoGHYjYZjdWQdopVYb.jpg']],
+  ['Date night', 'Romantic and actually funny', { moods: ['romantic', 'funny'] }, ['rFOiFUhTMtDetqCGClC9PIgnC1P.jpg', 'p4RafgAPk558muOjnBMHhMArjS2.jpg', 'ls6zswrOZVhCXQBh96DlbnLBajM.jpg']],
+];
+const moodLabel = (k) => MOODS.find((m) => m[0] === k)?.[1] || k;
+function filterSummary(t) {
+  return [
+    t.eras.length ? t.eras.map((e) => (e === 'classic' ? 'pre-\u201980' : `\u2019${e}`)).join(', ') : '',
+    t.maxRuntime ? `under ${t.maxRuntime} min` : '',
+    t.discovery === 'gems' ? 'hidden gems' : t.discovery === 'popular' ? 'crowd-pleasers' : '',
+    t.nudity === 'yes' ? 'has nudity' : t.nudity === 'no' ? 'no nudity' : '',
+    t.useServices && (state.settings.services || []).length ? 'my services' : '',
+  ].filter(Boolean);
+}
+const pillList = (vals, ph) => (vals.length ? vals.map((v) => `<span class="pill on">${esc(v)}</span>`).join('') : `<span class="ph">${ph}</span>`);
+
 function viewTonight() {
   const t = state.tonight;
   if (!t.who.length && active()) t.who = [active().id];
   t.who = t.who.filter(personById);
-  const hasInput = t.moods.length || t.genres.length || (t.themes || []).length || t.refs.length;
-  const allReady = t.who.length && (hasInput || t.who.map(personById).some((p) => p.fingerprint));
   const params = tonightParams(t);
   const key = `tonight:${JSON.stringify(params)}`;
   currentRecs = { key, params };
-  const eras = state.settings.includeClassics ? [['classic', 'Pre-\u201980'], ...ERAS] : ERAS;
-  const services = state.settings.serviceNames || [];
   const searches = state.settings.searches || [];
   const savedNow = t.savedId && searches.find((s) => s.id === t.savedId);
   const dirty = !savedNow || !sameSearch(savedNow, t);
-  const f = formula(t);
+  if (state.tonightView === 'results') {
+    return `
+    <section class="results">
+      <div class="res-top">
+        <button class="back" data-back aria-label="Back to Tonight">${icon('<path d="M15 5l-7 7 7 7"/>')}<span>${esc(savedNow ? savedNow.name : searchSummary(t))}</span></button>
+        <button class="res-save ${!dirty ? 'on' : ''}" data-savesearch ${!dirty ? 'disabled' : ''}>${!dirty ? 'Saved' : savedNow ? 'Update' : 'Save search'}</button>
+      </div>
+      ${recList(key, params, '', { railTitle: 'More for this mood' })}
+    </section>`;
+  }
+  const hasInput = t.moods.length || t.genres.length || (t.themes || []).length || t.refs.length;
+  const allReady = t.who.length && (hasInput || t.who.map(personById).some((p) => p.fingerprint));
+  const rows = [
+    state.people.length > 1 && ['who', 'Watching', pillList(t.who.map((id) => personById(id)?.name).filter(Boolean), 'Pick who\u2019s watching')],
+    ['mood', 'Mood', pillList(t.moods.map(moodLabel), 'Any mood')],
+    ['genre', 'Genre', pillList(t.genres.map(gLabel), 'Any genre')],
+    ['story', 'Story', pillList((t.themes || []).map(themeLabel), 'Revenge, heists, bromance\u2026')],
+    ['refs', 'Like these', pillList(t.refs.map((r) => r.title), 'Add a movie')],
+    ['filters', 'Filters', pillList(filterSummary(t), 'Era, length, nudity')],
+  ].filter(Boolean);
   return `
   <section class="tonight">
-    <header class="section-head reveal"><h1>What's the <em>mood?</em></h1><p>Mix anything. Save it for next time.</p></header>
-    <div class="saved-row">
-      <button class="saved new ${!t.savedId ? 'on' : ''}" data-new><b>+ New</b><small>Start fresh</small></button>
-      ${searches.map((s) => `<div class="saved ${t.savedId === s.id ? 'on' : ''}" data-saved="${s.id}" role="button" tabindex="0"><b>${esc(s.name)}</b><small>${esc(searchSummary(s))}</small>${t.savedId === s.id ? `<button class="del" data-delsaved="${s.id}" aria-label="Delete ${esc(s.name)}">×</button>` : ''}</div>`).join('')}
+    <header class="page-head"><h1>Tonight</h1><p>Start from a vibe or build your own.</p></header>
+    ${searches.length ? `<div class="saved-pills">${searches.map((s) => `<span class="sp ${t.savedId === s.id ? 'on' : ''}"><button data-saved="${s.id}">\u2605 ${esc(s.name)}</button>${t.savedId === s.id ? `<button class="x" data-delsaved="${s.id}" aria-label="Delete ${esc(s.name)}">\u00d7</button>` : ''}</span>`).join('')}</div>` : ''}
+    <div class="vibes" role="list">${VIBES.map(([name, sub, , posters], i) => `
+      <button class="vibe" data-vibe="${i}" role="listitem" style="--i:${i}">
+        <span class="vibe-art">${posters.map((f) => `<img src="${TMDB_POSTER(f)}" alt="" loading="lazy">`).join('')}</span>
+        <b>${name}</b><small>${sub}</small>
+      </button>`).join('')}</div>
+    <div class="b-head"><h2>Build your own</h2>${hasInput || filterSummary(t).length ? '<button class="link" data-new>Clear</button>' : ''}</div>
+    <div class="b-rows">${rows.map(([k, label, vals]) => `<button class="b-row" data-sheet="${k}"><span class="k">${label}</span><span class="v">${vals}</span><span class="chev" aria-hidden="true">${icon('<path d="M9 5l7 7-7 7"/>')}</span></button>`).join('')}</div>
+    <div class="go-bar">
+      <button class="btn ghost" data-savesearch ${!dirty || !hasInput ? 'disabled' : ''}>${savedNow ? (dirty ? 'Update' : 'Saved') : 'Save'}</button>
+      <button class="btn big flex" data-find ${!allReady ? 'disabled' : ''}>${!allReady ? 'Pick a mood to start' : 'Find movies'}</button>
     </div>
-    <div class="formula ${f ? '' : 'empty'}">${f || 'Your mix shows up here'}</div>
-    ${state.people.length > 1 ? `<div class="label">Who's watching</div>
-    <div class="chips">${state.people.map((p) => `<button class="chip person ${t.who.includes(p.id) ? 'on' : ''}" data-who="${p.id}" style="--c:${p.color}"><span class="dot"></span>${esc(p.name)}</button>`).join('')}</div>` : ''}
-    <div class="label">Mood <span class="hint-inline">up to ${MAX_MOODS}</span></div>
-    ${moodGrid(t.moods)}
-    <div class="label">Genre <span class="hint-inline">optional</span></div>
-    ${genreChips(t.genres)}
-    <div class="label">Get specific <span class="hint-inline">up to 3</span></div>
-    ${themeChips(t.themes || [])}
-    <div class="label">Like these <span class="hint-inline">feel, not plot</span></div>
-    ${refPicker(t.refs)}
-    <details class="more" ${state.tonightMore ? 'open' : ''}><summary>More filters <small class="muted">era, length, nudity, streaming</small></summary>
+  </section>`;
+}
+
+const SHEET_TITLES = { who: 'Who\u2019s watching', mood: 'Mood', genre: 'Genre', story: 'Get specific', refs: 'Like these', filters: 'Filters' };
+function openBuildSheet(kind) {
+  const t = state.tonight;
+  const eras = state.settings.includeClassics ? [['classic', 'Pre-\u201980'], ...ERAS] : ERAS;
+  const services = state.settings.serviceNames || [];
+  const body = () => {
+    if (kind === 'who') return `<div class="chips">${state.people.map((p) => `<button class="chip person ${t.who.includes(p.id) ? 'on' : ''}" data-who="${p.id}" style="--c:${p.color}"><span class="dot"></span>${esc(p.name)}</button>`).join('')}</div>`;
+    if (kind === 'mood') return `<p class="sheet-sub">Up to ${MAX_MOODS}.</p>${moodGrid(t.moods)}`;
+    if (kind === 'genre') return `<p class="sheet-sub">Up to ${MAX_GENRES}.</p>${genreChips(t.genres)}`;
+    if (kind === 'story') return `<p class="sheet-sub">Up to ${MAX_THEMES}. Mix with any mood or genre.</p>${themeChips(t.themes || [])}`;
+    if (kind === 'refs') return `<p class="sheet-sub">Movies with the feel you want tonight. We match the feel, not the plot.</p>${refPicker(t.refs)}`;
+    return `
       <div class="label">Era</div>
       <div class="chips">${eras.map(([k, v]) => `<button class="chip ${t.eras.includes(k) ? 'on' : ''}" data-era="${k}">${v}</button>`).join('')}</div>
       <div class="label">Familiar or fresh</div>
@@ -1258,14 +1355,41 @@ function viewTonight() {
       <div class="seg">${NUDITY.map(([k, v]) => `<button class="${(t.nudity || '') === k ? 'on' : ''}" data-nud="${k}">${v}</button>`).join('')}</div>
       <div class="label">Streaming</div>
       ${services.length ? `<label class="toggle"><input type="checkbox" id="t-svc" ${t.useServices ? 'checked' : ''}><span></span>Only ${services.length <= 3 ? esc(services.join(', ')) : `my ${services.length} services`}</label> <button class="link small" id="to-settings">Change</button>`
-        : `<button class="btn ghost" id="to-settings">Choose your services</button>`}
-    </details>
-    <div class="go-bar">
-      <button class="btn ghost" data-savesearch ${!dirty ? 'disabled' : ''}>${savedNow ? (dirty ? 'Update' : 'Saved') : 'Save'}</button>
-      <button class="btn big flex" data-find ${!allReady ? 'disabled' : ''}>${!allReady ? 'Pick a mood to start' : 'Find it'}</button>
-    </div>
-    <div id="t-results">${recList(key, params, '')}</div>
-  </section>`;
+        : '<button class="btn ghost" id="to-settings">Choose your services</button>'}`;
+  };
+  const draw = (root) => {
+    root.innerHTML = `<h2 class="sheet-title">${SHEET_TITLES[kind]}</h2>${body()}<button class="btn big wide sheet-done" data-close>Done</button>`;
+    const update = (patch) => { Object.assign(t, patch); render(); draw(root); };
+    const picks = bindPickers(root, () => t, update);
+    root.onclick = (e) => {
+      if (picks(e)) return;
+      const w = e.target.closest('[data-who]');
+      if (w) { const id = w.dataset.who; update({ who: t.who.includes(id) ? t.who.filter((x) => x !== id) : [...t.who, id] }); return; }
+      const er = e.target.closest('[data-era]');
+      if (er) { const k = er.dataset.era; update({ eras: t.eras.includes(k) ? t.eras.filter((x) => x !== k) : [...t.eras, k] }); return; }
+      const di = e.target.closest('[data-disc]');
+      if (di) { update({ discovery: di.dataset.disc }); return; }
+      const nu = e.target.closest('[data-nud]');
+      if (nu) { update({ nudity: nu.dataset.nud }); return; }
+      const r = e.target.closest('[data-rt]');
+      if (r) { update({ maxRuntime: Number(r.dataset.rt) }); return; }
+      if (e.target.closest('#to-settings')) openSettings();
+    };
+    const svc = $('#t-svc', root);
+    if (svc) svc.onchange = () => update({ useServices: svc.checked });
+    if (kind === 'refs') setTimeout(() => $('[data-refq]', root)?.focus(), 350);
+  };
+  openSheet('', draw);
+}
+
+function showTonightResults() {
+  state.tonightView = 'results';
+  const t = state.tonight;
+  const params = tonightParams(t);
+  const key = `tonight:${JSON.stringify(params)}`;
+  currentRecs = { key, params };
+  loadRecs(key, params);
+  transition(() => { render(); window.scrollTo({ top: 0 }); });
 }
 async function writeSearches(list) {
   state.settings.searches = list;
@@ -1296,14 +1420,17 @@ function bindTonight(root) {
   bindRecs(root);
   const t = state.tonight;
   const base = root.onclick;
-  const picks = bindPickers(root, () => t, (patch) => { Object.assign(t, patch); render(); });
-  const run = () => {
-    if ($('[data-find]')?.disabled) return;
-    loadRecs(currentRecs.key, currentRecs.params);
-    requestAnimationFrame(() => $('#t-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-  };
   root.onclick = async (e) => {
-    if (picks(e)) return;
+    if (e.target.closest('[data-back]')) { state.tonightView = 'build'; transition(() => { render(); window.scrollTo({ top: 0 }); }); return; }
+    const v = e.target.closest('[data-vibe]');
+    if (v) {
+      const [, , preset] = VIBES[Number(v.dataset.vibe)];
+      state.tonight = { ...freshTonight(), who: t.who, useServices: t.useServices, ...structuredClone(preset) };
+      showTonightResults();
+      return;
+    }
+    const sh = e.target.closest('[data-sheet]');
+    if (sh) { openBuildSheet(sh.dataset.sheet); return; }
     const del = e.target.closest('[data-delsaved]');
     if (del) {
       e.stopPropagation();
@@ -1319,10 +1446,9 @@ function bindTonight(root) {
     const sv = e.target.closest('[data-saved]');
     if (sv) {
       const s = (state.settings.searches || []).find((x) => x.id === sv.dataset.saved);
-      if (!s || t.savedId === s.id) return;
+      if (!s) return;
       state.tonight = { ...freshTonight(), ...s, who: (s.who || []).filter(personById), savedId: s.id };
-      render();
-      run();
+      showTonightResults();
       return;
     }
     if (e.target.closest('[data-savesearch]')) {
@@ -1334,23 +1460,9 @@ function bindTonight(root) {
       } else saveSearchSheet();
       return;
     }
-    if (e.target.closest('[data-find]')) { run(); return; }
-    const w = e.target.closest('[data-who]');
-    if (w) { const id = w.dataset.who; t.who = t.who.includes(id) ? t.who.filter((x) => x !== id) : [...t.who, id]; render(); return; }
-    const er = e.target.closest('[data-era]');
-    if (er) { const k = er.dataset.era; t.eras = t.eras.includes(k) ? t.eras.filter((x) => x !== k) : [...t.eras, k]; render(); return; }
-    const di = e.target.closest('[data-disc]');
-    if (di) { t.discovery = di.dataset.disc; render(); return; }
-    const nu = e.target.closest('[data-nud]');
-    if (nu) { t.nudity = nu.dataset.nud; render(); return; }
-    const r = e.target.closest('[data-rt]');
-    if (r) { t.maxRuntime = Number(r.dataset.rt); render(); return; }
+    if (e.target.closest('[data-find]')) { if (!e.target.closest('[data-find]').disabled) showTonightResults(); return; }
     base(e);
   };
-  const more = $('details.more', root);
-  if (more) more.addEventListener('toggle', () => { state.tonightMore = more.open; });
-  const svc = $('#t-svc', root);
-  if (svc) svc.onchange = () => { t.useServices = svc.checked; render(); };
 }
 
 // Together, live: each person on their own phone, joined by a short code.
