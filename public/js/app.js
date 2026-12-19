@@ -1919,10 +1919,22 @@ function bindTogetherLocal(root) {
   };
 }
 
+// Share the app: the phone's share menu where there is one, otherwise copy the link.
+async function shareApp() {
+  const url = location.origin + '/';
+  const data = { title: 'Kindred', text: 'Movie picks matched on why you loved a movie, not its genre.', url };
+  try {
+    if (navigator.share) { await navigator.share(data); return; }
+  } catch (e) { if (e?.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { prompt('Copy this link', url); }
+}
+
 // Settings: recommendations + account
 async function openSettings() {
   const isAnon = auth.currentUser?.isAnonymous;
   openSheet(`
+    <button class="btn big wide share-btn" id="share-app">${icon('<path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/>')}Share Kindred</button>
+    <hr>
     <h2 class="sheet-title small">Recommendations</h2>
     <label class="toggle"><input type="checkbox" id="classics" ${state.settings.includeClassics ? 'checked' : ''}><span></span>Include movies before 1980</label>
     <label class="toggle"><input type="checkbox" id="langs" ${state.settings.allLanguages ? 'checked' : ''}><span></span>Include movies not in English</label>
@@ -1932,6 +1944,7 @@ async function openSettings() {
       : `<p class="muted small">Signed in as ${esc(auth.currentUser?.email || 'you')}.</p><button class="btn ghost wide" id="out">Sign out</button>`}
     ${state.people.length ? `<button class="btn danger wide top" id="del-person">Delete ${esc(active().name)}'s profile</button>` : ''}`,
   async (root) => {
+    $('#share-app', root).onclick = shareApp;
     $('#classics', root).onchange = async (e) => {
       await F.setDoc(uidRef(), { includeClassics: e.target.checked }, { merge: true });
       for (const k of Object.keys(state.recs)) delete state.recs[k];

@@ -924,3 +924,4 @@ a.btn:not(.ghost) { color: #07080f; }
 .settled .vibe, .settled .tp, .settled .th-art img, .settled .wl-tile, .settled .dg, .settled .dt, .settled .duel-winners img,
 .settled .radar .shape, .settled .radar .pt, .settled .ref, .settled .formula .f, .settled .breakdown li, .settled .tile.fresh,
 .settled .fp-more p { animation: none !important; }
+.share-btn { gap: 8px; } .share-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
