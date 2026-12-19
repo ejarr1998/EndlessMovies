@@ -336,9 +336,9 @@ function renderPeopleBar() {
   const bar = $('#people');
   const p = active();
   bar.innerHTML = state.people.map((x) => `
-    <button class="chip person ${p && x.id === p.id ? 'on' : ''}" data-person="${x.id}" style="--c:${x.color}">
-      <span class="dot"></span>${esc(x.name)}
-    </button>`).join('') + (state.people.length ? `<button class="chip ghost" data-add-person aria-label="Add a person">+</button>` : '');
+    <button class="av ${p && x.id === p.id ? 'on' : ''}" data-person="${x.id}" style="--c:${x.color}" aria-label="${esc(x.name)}">
+      <span>${esc(x.name[0]?.toUpperCase() || '?')}</span><b>${esc(x.name)}</b>
+    </button>`).join('') + (state.people.length ? `<button class="av add" data-add-person aria-label="Add a person">+</button>` : '');
   bar.onclick = (e) => {
     const b = e.target.closest('[data-person]');
     if (b && b.dataset.person !== state.activeId) { state.pickerOpen = false; transition(() => setActive(b.dataset.person)); }
@@ -349,7 +349,7 @@ function renderPeopleBar() {
 function promptAddPerson() {
   openSheet(`
     <h2 class="sheet-title">Who else watches?</h2>
-    <p class="muted">Add a partner, friend or roommate. Everyone gets their own taste fingerprint, and Together blends them.</p>
+    <p class="muted">Everyone gets their own taste. Together blends them.</p>
     <form class="row gap" id="add-form"><input id="add-name" placeholder="Name" maxlength="30" autocomplete="off" required><button class="btn">Add</button></form>`,
   (root) => {
     $('#add-name', root).focus();
@@ -410,7 +410,7 @@ function viewPicker(p) {
       <button class="gchip ${!state.pickGenre ? 'on' : ''}" data-genre="0">Top picks</button>
       ${GENRE_LIST.map(([id, name]) => `<button class="gchip ${state.pickGenre === id ? 'on' : ''}" data-genre="${id}">${gLabel(name)}</button>`).join('')}
     </div>
-    <div class="fav-strip" id="strip">${stripHTML(p)}</div>
+    <div class="fav-strip" id="strip" data-empty="Tap posters to add them here">${stripHTML(p)}</div>
     <div id="grid" class="poster-grid">${posterSkeletons()}</div>
     <button id="more-posters" class="btn ghost wide" hidden>Load more</button>
     <div class="cta-bar">
@@ -744,11 +744,17 @@ function scores(m, match) {
   const r = m.ratings || {};
   return `<div class="scores">
     ${match ? `<span class="pill match-pill">${match}% match</span>` : ''}
-    ${r.rt != null ? `<span class="pill rt ${r.rt >= 60 ? 'fresh' : 'rotten'}" title="Rotten Tomatoes">🍅 ${r.rt}%</span>` : ''}
     ${r.imdb != null ? `<span class="pill imdb" title="IMDb">IMDb ${r.imdb.toFixed(1)}</span>` : m.rating ? `<span class="pill imdb" title="TMDB user score">★ ${Number(m.rating).toFixed(1)}</span>` : ''}
   </div>`;
 }
 
+const icon = (d, fill = false) => `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="${fill ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const I = {
+  save: (on) => icon('<path d="M6 3.5h12v17l-6-4-6 4z"/>', on),
+  up: (on) => icon('<path d="M7 10v10H4V10zM7 10l4-7c1.5 0 2.5 1 2.2 2.6L12.6 9H19a2 2 0 0 1 2 2.3l-1.3 7A2 2 0 0 1 17.7 20H7"/>', on),
+  down: (on) => icon('<path d="M17 14V4h3v10zM17 14l-4 7c-1.5 0-2.5-1-2.2-2.6l.6-3.4H5a2 2 0 0 1-2-2.3l1.3-7A2 2 0 0 1 6.3 4H17"/>', on),
+  heart: (on) => icon('<path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 7.5 2.8C19.5 15.4 12 20 12 20z"/>', on),
+};
 const G_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.3Z"/><path fill="currentColor" opacity=".8" d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6A10 10 0 0 0 12 22Z"/><path fill="currentColor" opacity=".6" d="M6.4 14a6 6 0 0 1 0-3.9V7.5H3.1a10 10 0 0 0 0 9.1L6.4 14Z"/><path fill="currentColor" opacity=".9" d="M12 6c1.5 0 2.8.5 3.8 1.5l2.8-2.8A10 10 0 0 0 3.1 7.5L6.4 10C7.2 7.7 9.4 6 12 6Z"/></svg>';
 const S_ICON = '<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M12 2 22 12 12 22 2 12Z" opacity=".35"/><path fill="currentColor" d="M10 8.5v7l5.5-3.5Z"/></svg>';
 const quickLinks = (m) => `<div class="quick">
@@ -782,10 +788,10 @@ function recCard(pick, i, personIds) {
     <p class="cast">${m.cast?.length ? `<span>Starring</span> ${m.cast.slice(0, 3).map(esc).join(', ')}` : ''}${m.directors?.[0] ? `${m.cast?.length ? '<i></i>' : ''}<span>Dir.</span> ${esc(m.directors[0])}` : ''}</p>
     <div class="matched">${pick.matched.map((t) => `<span>${esc(t)}</span>`).join('')}</div>
     <div class="fb" data-pick="${i}">
-      <button class="save ${saved ? 'on' : ''}" data-save>${saved ? '✓ Saved' : '+ Watch later'}</button>
-      <button class="${fbState > 0 ? 'on' : ''}" data-v="1" aria-label="More like this">👍</button>
-      <button class="${fbState < 0 ? 'on' : ''}" data-v="-1" aria-label="Not for me">👎</button>
-      <button class="${fbState === 2 ? 'on' : ''}" data-v="2" aria-label="Seen it and loved it">Seen it ♥</button>
+      <button class="save ${saved ? 'on' : ''}" data-save>${I.save(saved)}${saved ? 'Saved' : 'Save'}</button>
+      <button class="${fbState > 0 ? 'on' : ''}" data-v="1" aria-label="More like this">${I.up(fbState > 0)}</button>
+      <button class="${fbState < 0 ? 'on' : ''}" data-v="-1" aria-label="Not for me">${I.down(fbState < 0)}</button>
+      <button class="${fbState === 2 ? 'on' : ''}" data-v="2" aria-label="Seen it and loved it">${I.heart(fbState === 2)}Seen it</button>
     </div>
   </article>`;
 }
@@ -872,7 +878,7 @@ function viewDiscover(p) {
   return `
   <section>
     <header class="section-head reveal"><h1>${later ? `<em>Watch later</em>` : `Picked for <em>${esc(p.name)}</em>`}</h1>
-    <p class="muted">${later ? 'Everything you saved, with why it was picked.' : p.fingerprint ? esc(p.fingerprint.headline) : 'Add favorites on the Taste tab first.'}</p></header>
+    <p>${later ? 'Saved picks, with why they fit.' : p.fingerprint ? esc(p.fingerprint.tagline || p.fingerprint.headline) : 'Pick favorites on Taste first.'}</p></header>
     <div class="seg dv" id="dv">
       <button class="${later ? '' : 'on'}" data-dv="picks">For you</button>
       <button class="${later ? 'on' : ''}" data-dv="later">Watch later${saved.length ? ` <span class="count">${saved.length}</span>` : ''}</button>
@@ -896,7 +902,7 @@ function viewLater(p, saved) {
         <div class="fb">
           <a class="q-inline stremio" href="${stremioUrl(w)}">${S_ICON} Stremio</a>
           <a class="q-inline" href="${googleUrl(w)}" target="_blank" rel="noopener">${G_ICON}</a>
-          <button data-watched="${w.id}">Loved it</button>
+          <button data-watched="${w.id}">${I.heart(false)}Loved it</button>
           <button data-unsave="${w.id}" aria-label="Remove">Remove</button>
         </div>
       </div>
@@ -913,7 +919,7 @@ function viewLater(p, saved) {
 
 // Shared pickers (Tonight and live Together)
 function moodGrid(sel) {
-  return `<div class="mood-grid">${MOODS.map(([k, v, sub, g]) => `<button class="mood ${sel.includes(k) ? 'on' : ''}" data-mood="${k}" style="--g:${g}"><span>${v}</span><small>${sub}</small>${sel.includes(k) ? `<i class="ord">${sel.indexOf(k) + 1}</i>` : ''}</button>`).join('')}</div>`;
+  return `<div class="mood-grid">${MOODS.map(([k, v, sub, g]) => `<button class="mood ${sel.includes(k) ? 'on' : ''}" data-mood="${k}" style="--g:${g}"><span>${v}</span>${sel.includes(k) ? `<i class="ord">${sel.indexOf(k) + 1}</i>` : ''}</button>`).join('')}</div>`;
 }
 function genreChips(sel) {
   return `<div class="chips">${GENRE_LIST.map(([, n]) => `<button class="chip ${sel.includes(n) ? 'on' : ''}" data-tg="${esc(n)}">${gLabel(n)}</button>`).join('')}</div>`;
@@ -1010,19 +1016,19 @@ function viewTonight() {
   const f = formula(t);
   return `
   <section class="tonight">
-    <header class="section-head reveal"><h1>I'm in the mood <em>for…</em></h1></header>
+    <header class="section-head reveal"><h1>What's the <em>mood?</em></h1><p>Mix anything. Save it for next time.</p></header>
     <div class="saved-row">
       <button class="saved new ${!t.savedId ? 'on' : ''}" data-new><b>+ New</b><small>Start fresh</small></button>
       ${searches.map((s) => `<div class="saved ${t.savedId === s.id ? 'on' : ''}" data-saved="${s.id}" role="button" tabindex="0"><b>${esc(s.name)}</b><small>${esc(searchSummary(s))}</small>${t.savedId === s.id ? `<button class="del" data-delsaved="${s.id}" aria-label="Delete ${esc(s.name)}">×</button>` : ''}</div>`).join('')}
     </div>
-    <div class="formula ${f ? '' : 'empty'}">${f || 'Mix moods, genres and movies. They all combine.'}</div>
+    <div class="formula ${f ? '' : 'empty'}">${f || 'Your mix shows up here'}</div>
     ${state.people.length > 1 ? `<div class="label">Who's watching</div>
     <div class="chips">${state.people.map((p) => `<button class="chip person ${t.who.includes(p.id) ? 'on' : ''}" data-who="${p.id}" style="--c:${p.color}"><span class="dot"></span>${esc(p.name)}</button>`).join('')}</div>` : ''}
     <div class="label">Mood <span class="hint-inline">up to ${MAX_MOODS}</span></div>
     ${moodGrid(t.moods)}
     <div class="label">Genre <span class="hint-inline">optional</span></div>
     ${genreChips(t.genres)}
-    <div class="label">In the spirit of <span class="hint-inline">the feel, not the plot</span></div>
+    <div class="label">Like these <span class="hint-inline">feel, not plot</span></div>
     ${refPicker(t.refs)}
     <details class="more" ${state.tonightMore ? 'open' : ''}><summary>Era, length, streaming</summary>
       <div class="label">Era</div>
@@ -1232,8 +1238,8 @@ function viewLobby() {
   if (joinCode && p && !state.live.starting) { state.pendingJoin = null; setTimeout(() => joinSession(joinCode), 0); }
   return `
   <section class="together lobby">
-    <header class="section-head reveal"><h1>Pick a movie <em>together</em></h1>
-      <p class="muted">Each of you on your own phone. Choose what you're up for, tap ready, get picks you'll both like.</p></header>
+    <header class="section-head reveal"><h1>Movie <em>night</em></h1>
+      <p>Two phones, one pick. Each of you chooses, then Kindred finds the overlap.</p></header>
     <div class="lobby-orbs" aria-hidden="true"><span class="a"></span><span class="b"></span></div>
     ${state.live.starting || joinCode ? `<div class="more-wait center"><span class="dots"><i></i><i></i><i></i></span>Connecting</div>` : `
     <button class="btn big wide" data-start>Start movie night</button>
@@ -1273,7 +1279,7 @@ function viewLive() {
     ${moodGrid(me.moods || [])}
     <div class="label">Genre <span class="hint-inline">optional</span></div>
     ${genreChips(me.genres || [])}
-    <div class="label">In the spirit of <span class="hint-inline">optional</span></div>
+    <div class="label">Like these <span class="hint-inline">optional</span></div>
     ${refPicker(me.refs || [])}
     <div class="label">Length</div>
     <div class="seg">${RUNTIMES.map(([k, v]) => `<button class="${(me.maxRuntime || 0) === k ? 'on' : ''}" data-lrt="${k}">${v}</button>`).join('')}</div>
@@ -1406,7 +1412,7 @@ async function openSettings() {
     <label class="toggle"><input type="checkbox" id="classics" ${state.settings.includeClassics ? 'checked' : ''}><span></span>Include movies before 1980</label>
     <hr>
     <h2 class="sheet-title small">Account</h2>
-    ${isAnon ? `<p class="muted small">Your profiles live on this device. Link Google to keep them safe.</p><button class="btn ghost wide" id="google">Save with Google</button>`
+    ${isAnon ? `<p class="muted small">Link Google to keep your profiles on every device.</p><button class="btn ghost wide" id="google">Save with Google</button>`
       : `<p class="muted small">Signed in as ${esc(auth.currentUser?.email || 'you')}.</p><button class="btn ghost wide" id="out">Sign out</button>`}
     ${state.people.length ? `<button class="btn danger wide top" id="del-person">Delete ${esc(active().name)}'s profile</button>` : ''}`,
   async (root) => {
