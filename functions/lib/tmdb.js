@@ -59,6 +59,7 @@ function detail(m, region = 'US') {
     directors: crew.filter((c) => c.job === 'Director').map((c) => c.name),
     writers: crew.filter((c) => ['Screenplay', 'Writer'].includes(c.job)).map((c) => c.name).slice(0, 3),
     cast: cast.slice(0, 5).map((c) => c.name),
+    castPeople: cast.slice(0, 8).map((c) => ({ name: c.name, role: c.character || '', photo: poster(c.profile_path, 'w185') })),
     providers: {
       link: prov.link || null,
       stream: mapP(prov.flatrate),

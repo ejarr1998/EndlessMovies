@@ -851,3 +851,12 @@ a.btn:not(.ghost) { color: #07080f; }
 .th-radar .radar { display: block; width: min(100%, 340px); margin: 0 auto; }
 .taste.cine .fp-more { margin-top: 4px; }
 .th-favs .tile-art { border-radius: 10px; }
+/* Cast headshots in the pick sheet */
+.cast-rail { display: flex; gap: 14px; overflow-x: auto; scrollbar-width: none; margin: 4px calc(var(--gutter) * -1) 10px; padding: 0 var(--gutter) 4px; }
+.cast-rail::-webkit-scrollbar { display: none; }
+.person { flex: 0 0 76px; display: grid; justify-items: center; gap: 2px; text-align: center; text-decoration: none; color: inherit; }
+.person .ph { width: 68px; height: 68px; border-radius: 50%; overflow: hidden; background: var(--surface-2, #1a1d38); display: grid; place-items: center; margin-bottom: 6px; box-shadow: 0 0 0 1px rgba(255, 255, 255, .08); }
+.person .ph img { width: 100%; height: 100%; object-fit: cover; object-position: center 20%; }
+.person .ph i { font: 700 18px var(--display); font-style: normal; color: var(--muted); }
+.person b { font: 600 12.5px/1.25 var(--sans); }
+.person small { font-size: 11.5px; line-height: 1.25; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

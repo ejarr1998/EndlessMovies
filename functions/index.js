@@ -23,7 +23,7 @@ const OMDB_KEY = defineSecret('OMDB_KEY');
 setGlobalOptions({ region: 'us-central1', maxInstances: 10 });
 
 const DAILY_CLAUDE_LIMIT = 120; // per signed-in user, protects the API bill
-const DETAIL_VERSION = 2; // bump when the cached detail shape changes
+const DETAIL_VERSION = 3; // bump when the cached detail shape changes
 const MIN_YEAR = 1980; // default floor for recommendations
 const DETAIL_TTL_MS = 3 * 24 * 3600 * 1000; // streaming availability changes, so refresh every few days
 // TMDB genre ids, for the favorites picker's genre filter.
@@ -364,6 +364,16 @@ exports.starter = onCall({ secrets: [TMDB_KEY, ANTHROPIC_API_KEY], timeoutSecond
     }
   }
   return { results: merged };
+});
+
+// Cast with headshots for one movie (older saved picks predate castPeople in the detail cache).
+exports.credits = onCall({ secrets: [TMDB_KEY] }, async (req) => {
+  requireUser(req);
+  const id = Number(req.data && req.data.id);
+  if (!Number.isInteger(id) || id <= 0) throw new HttpsError('invalid-argument', 'Bad id.');
+  const res = await tmdb().get(`/movie/${id}/credits`);
+  const cast = (res.cast || []).slice(0, 8).map((c) => ({ name: c.name, role: c.character || '', photo: c.profile_path ? `https://image.tmdb.org/t/p/w185${c.profile_path}` : null }));
+  return { cast };
 });
 
 exports.providers = onCall({ secrets: [TMDB_KEY] }, async (req) => {

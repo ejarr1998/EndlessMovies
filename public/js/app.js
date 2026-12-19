@@ -889,7 +889,12 @@ function openPick(key, i) {
     <div class="pk-blk"><h3>Why you</h3><p>${esc(pick.why)}</p>
       ${pick.for_each?.length ? `<ul class="for-each">${pick.for_each.map((x) => `<li style="--c:${nameColor(x.person)}"><b>${esc(x.person)}:</b> ${esc(x.reason)}</li>`).join('')}</ul>` : ''}</div>
     ${pick.matched?.length ? `<div class="pk-blk"><h3>Your traits in it</h3><div class="pk-traits">${pick.matched.map((t) => `<span>${esc(t)}</span>`).join('')}</div></div>` : ''}
-    ${m.cast?.length || m.directors?.length ? `<div class="pk-blk"><h3>Cast</h3><p class="pk-cast">${(m.cast || []).slice(0, 4).map(esc).join(', ')}${m.directors?.[0] ? `<br><span>Directed by ${esc(m.directors[0])}</span>` : ''}</p></div>` : ''}
+    ${m.castPeople?.length ? `<div class="pk-blk"><h3>Cast</h3><div class="cast-rail">${m.castPeople.map((c) => `
+      <a class="person" href="https://www.google.com/search?q=${encodeURIComponent(c.name)}" target="_blank" rel="noopener">
+        <span class="ph">${c.photo ? `<img src="${c.photo}" alt="" loading="lazy">` : `<i>${esc(c.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join(''))}</i>`}</span>
+        <b>${esc(c.name)}</b>${c.role ? `<small>${esc(c.role)}</small>` : ''}
+      </a>`).join('')}</div>${m.directors?.[0] ? `<p class="pk-cast"><span>Directed by ${esc(m.directors[0])}</span></p>` : ''}</div>`
+    : m.cast?.length || m.directors?.length ? `<div class="pk-blk"><h3>Cast</h3><p class="pk-cast">${(m.cast || []).slice(0, 4).map(esc).join(', ')}${m.directors?.[0] ? `<br><span>Directed by ${esc(m.directors[0])}</span>` : ''}</p></div>` : ''}
     ${m.overview ? `<div class="pk-blk"><h3>The story</h3><p class="pk-ov">${esc(m.overview)}</p></div>` : ''}
     <div class="pk-fb">
       <button class="${fb > 0 ? 'on' : ''}" data-pfb="1">${I.up(fb > 0)}More like this</button>
@@ -907,6 +912,16 @@ function openPick(key, i) {
     };
   };
   openSheet('', draw, 'pick');
+  // Picks saved before headshots existed: fetch the cast once, then redraw if the sheet is still this pick.
+  if (!m.castPeople && m.id) {
+    call('credits', { id: m.id }, 20000).then((res) => {
+      if (!res?.cast?.length) return;
+      m.castPeople = res.cast;
+      persistRecs();
+      const body = $('#sheet-body');
+      if (!$('#sheet').hidden && $('.sheet-panel.pick') && body.querySelector('.pk-hd h2')?.textContent === m.title) draw(body);
+    }).catch(() => {});
+  }
 }
 
 let currentRecs = null; // { key, params }
