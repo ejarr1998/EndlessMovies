@@ -483,7 +483,7 @@ async function runRecommend(uid, { people, data, region, myServices, serviceName
   const discovery = P.DISCOVERY[data.discovery] ? data.discovery : null;
   const nudity = data.nudity === 'yes' || data.nudity === 'no' ? data.nudity : null;
   const maxRuntime = Number(data.maxRuntime) > 0 ? Number(data.maxRuntime) : null;
-  const useServices = !!data.useServices && myServices.length > 0;
+  const useServices = false; // streaming-service filtering was removed from the app (Ethan, 2026-12-19)
   const refs = await loadRefs(uid, data.refs);
   const duel = cleanDuel(data.duel);
   const wantGenres = new Set([...genres, ...people.flatMap((p) => (p.wants && p.wants.genres) || [])]);

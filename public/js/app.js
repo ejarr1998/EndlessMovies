@@ -63,7 +63,7 @@ const MAX_REFS = 3;
 // Stremio deep link (stremio-addon-sdk docs/deep-links.md): movie detail by IMDb id, else a search.
 const stremioUrl = (m) => (m.imdbId ? `stremio:///detail/movie/${m.imdbId}/${m.imdbId}` : `stremio:///search?search=${encodeURIComponent(m.title)}`);
 const googleUrl = (m) => `https://www.google.com/search?q=${encodeURIComponent(`${m.title} ${m.year || ''} movie`)}`;
-const freshTonight = () => ({ actors: [], actorMode: 'in', nudity: '', moods: [], genres: [], themes: [], refs: [], eras: [], discovery: '', maxRuntime: 0, who: [], useServices: true, savedId: null });
+const freshTonight = () => ({ actors: [], actorMode: 'in', nudity: '', moods: [], genres: [], themes: [], refs: [], eras: [], discovery: '', maxRuntime: 0, who: [], useServices: false, savedId: null });
 
 const state = {
   settings: {},
@@ -888,7 +888,6 @@ function heroCard(pick, i, personIds) {
       <h2>${esc(m.title)}</h2>
       <div class="tp-meta">${pick.match ? `<b class="match">${pick.match}% match</b><i></i>` : ''}${pickMeta(m)}</div>
       <p class="tp-why">${esc(pick.why)}</p>
-      ${pick.unavailable ? '<p class="unavail">Not on your services</p>' : ''}
       <div class="tp-acts">
         <a class="btn" href="${stremioUrl(m)}">${S_ICON}Stremio</a>
         <button class="btn ghost ${saved ? 'on' : ''}" data-save="${i}">${I.save(saved)}${saved ? 'Saved' : 'Save'}</button>
@@ -1264,7 +1263,7 @@ function formula(t) {
   return [...parts, ...extra].join('<b class="plus">+</b>');
 }
 const searchSummary = (s) => [...s.moods.map((k) => MOODS.find((m) => m[0] === k)?.[1]), ...s.genres.map(gLabel), ...(s.themes || []).map(themeLabel), ...s.refs.map((r) => `like ${r.title}`), ...(s.actors || []).map((a) => a.name)].filter(Boolean).join(' + ') || 'Anything good';
-const SEARCH_FIELDS = ['actors', 'actorMode', 'moods', 'genres', 'themes', 'refs', 'eras', 'discovery', 'nudity', 'maxRuntime', 'useServices'];
+const SEARCH_FIELDS = ['actors', 'actorMode', 'moods', 'genres', 'themes', 'refs', 'eras', 'discovery', 'nudity', 'maxRuntime'];
 // Firestore hands maps back with sorted keys, so compare with a key-order-proof stringify.
 const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort()) : x));
 const blank = (v) => (v == null || v === '' || (Array.isArray(v) && !v.length) ? null : v); // older saved searches have no themes
@@ -1272,7 +1271,7 @@ const sameSearch = (a, b) => SEARCH_FIELDS.every((k) => canon(blank(a[k])) === c
 
 // Tonight: build an "I'm in this kind of mood" search, save it, rerun it.
 function tonightParams(t) {
-  return { useTaste: state.useTaste, personIds: t.who, moods: t.moods, genres: t.genres, themes: t.themes || [], refs: t.refs.map((r) => ({ id: r.id, title: r.title, year: r.year })), actors: (t.actors || []).map((a) => ({ id: a.id, name: a.name })), actorMode: (t.actors || []).length ? t.actorMode || 'in' : null, eras: t.eras, discovery: t.discovery || null, maxRuntime: t.maxRuntime || null, useServices: t.useServices };
+  return { useTaste: state.useTaste, personIds: t.who, moods: t.moods, genres: t.genres, themes: t.themes || [], refs: t.refs.map((r) => ({ id: r.id, title: r.title, year: r.year })), actors: (t.actors || []).map((a) => ({ id: a.id, name: a.name })), actorMode: (t.actors || []).length ? t.actorMode || 'in' : null, eras: t.eras, discovery: t.discovery || null, maxRuntime: t.maxRuntime || null, useServices: false };
 }
 // ---------- Face-off: pick a genre, then ten rounds of this-or-that ----------
 const DUEL_ROUNDS = 10;
@@ -1474,7 +1473,6 @@ function filterSummary(t) {
     t.eras.length ? t.eras.map((e) => (e === 'classic' ? 'pre-\u201980' : `\u2019${e}`)).join(', ') : '',
     t.maxRuntime ? `under ${t.maxRuntime} min` : '',
     t.discovery === 'gems' ? 'hidden gems' : t.discovery === 'popular' ? 'crowd-pleasers' : '',
-    t.useServices && (state.settings.services || []).length ? 'my services' : '',
   ].filter(Boolean);
 }
 const pillList = (vals, ph) => (vals.length ? vals.map((v) => `<span class="pill on">${esc(v)}</span>`).join('') : `<span class="ph">${ph}</span>`);
@@ -1509,7 +1507,7 @@ function viewTonight() {
     ['story', 'Story', pillList((t.themes || []).map(themeLabel), 'Revenge, heists, bromance\u2026')],
     ['refs', 'Like these', pillList(t.refs.map((r) => r.title), 'Add a movie')],
     ['actors', 'Actors', pillList((t.actors || []).length ? [...t.actors.map((a) => a.name), t.actorMode === 'vibe' ? 'their vibe' : 'in it'] : [], 'Pick actors')],
-    ['filters', 'Filters', pillList(filterSummary(t), 'Era, length, services')],
+    ['filters', 'Filters', pillList(filterSummary(t), 'Era, length')],
   ].filter(Boolean);
   return `
   <section class="tonight">
@@ -1534,7 +1532,6 @@ const SHEET_TITLES = { actors: 'Actors', who: 'Who\u2019s watching', mood: 'Mood
 function openBuildSheet(kind) {
   const t = state.tonight;
   const eras = state.settings.includeClassics ? [['classic', 'Pre-\u201980'], ...ERAS] : ERAS;
-  const services = state.settings.serviceNames || [];
   const body = () => {
     if (kind === 'who') return `<div class="chips">${state.people.map((p) => `<button class="chip person ${t.who.includes(p.id) ? 'on' : ''}" data-who="${p.id}" style="--c:${p.color}"><span class="dot"></span>${esc(p.name)}</button>`).join('')}</div>`;
     if (kind === 'mood') return `<p class="sheet-sub">Up to ${MAX_MOODS}.</p>${moodGrid(t.moods)}`;
@@ -1550,9 +1547,7 @@ function openBuildSheet(kind) {
       <div class="seg">${DISCOVERY.map(([k, v]) => `<button class="${t.discovery === k ? 'on' : ''}" data-disc="${k}">${v}</button>`).join('')}</div>
       <div class="label">Length</div>
       <div class="seg">${RUNTIMES.map(([k, v]) => `<button class="${t.maxRuntime === k ? 'on' : ''}" data-rt="${k}">${v}</button>`).join('')}</div>
-      <div class="label">Streaming</div>
-      ${services.length ? `<label class="toggle"><input type="checkbox" id="t-svc" ${t.useServices ? 'checked' : ''}><span></span>Only ${services.length <= 3 ? esc(services.join(', ')) : `my ${services.length} services`}</label> <button class="link small" id="to-settings">Change</button>`
-        : '<button class="btn ghost" id="to-settings">Choose your services</button>'}`;
+`;
   };
   const draw = (root) => {
     root.innerHTML = `<h2 class="sheet-title">${SHEET_TITLES[kind]}</h2>${body()}<button class="btn big wide sheet-done" data-close>Done</button>`;
@@ -1573,8 +1568,6 @@ function openBuildSheet(kind) {
       if (r) { update({ maxRuntime: Number(r.dataset.rt) }); return; }
       if (e.target.closest('#to-settings')) openSettings();
     };
-    const svc = $('#t-svc', root);
-    if (svc) svc.onchange = () => update({ useServices: svc.checked });
     if (kind === 'refs') setTimeout(() => $('[data-refq]', root)?.focus(), 350);
     if (kind === 'actors' && !(t.actors || []).length) setTimeout(() => $('[data-actq]', root)?.focus(), 350);
   };
@@ -1641,7 +1634,7 @@ function bindTonight(root) {
       render();
       return;
     }
-    if (e.target.closest('[data-new]')) { state.tonight = { ...freshTonight(), who: t.who, useServices: !!(state.settings.services || []).length }; state.tonightView = 'build'; transition(() => { render(); window.scrollTo({ top: 0 }); }); return; }
+    if (e.target.closest('[data-new]')) { state.tonight = { ...freshTonight(), who: t.who, useServices: false }; state.tonightView = 'build'; transition(() => { render(); window.scrollTo({ top: 0 }); }); return; }
     const sv = e.target.closest('[data-saved]');
     if (sv) {
       const s = (state.settings.searches || []).find((x) => x.id === sv.dataset.saved);
@@ -1815,7 +1808,6 @@ function viewLive() {
     ${refPicker(me.refs || [])}
     <div class="label">Length</div>
     <div class="seg">${RUNTIMES.map(([k, v]) => `<button class="${(me.maxRuntime || 0) === k ? 'on' : ''}" data-lrt="${k}">${v}</button>`).join('')}</div>
-    ${(state.settings.services || []).length ? `<label class="toggle top"><input type="checkbox" id="l-svc" ${me.useServices ? 'checked' : ''}><span></span>Prefer my streaming services</label>` : ''}
     ${needFavs ? `<p class="muted small top">Tip: <button class="link" data-pickfavs>add ${MIN_FAVS} favorites</button> and picks match your taste, not just tonight's mood.</p>` : ''}
     <div class="go-bar"><button class="btn big flex" data-ready ${!needFavs || me.moods?.length || me.genres?.length || me.refs?.length ? '' : 'disabled'}>${!needFavs || me.moods?.length || me.genres?.length || me.refs?.length ? 'I\'m ready' : 'Pick a mood first'}</button></div>`;
   return `
@@ -1851,8 +1843,6 @@ function bindLive(root) {
     if (lrt) { updateMe({ maxRuntime: Number(lrt.dataset.lrt) }); return; }
     base(e);
   };
-  const svc = $('#l-svc', root);
-  if (svc) svc.onchange = () => updateMe({ useServices: svc.checked });
 }
 
 function viewTogether() {
@@ -1929,17 +1919,10 @@ function bindTogetherLocal(root) {
   };
 }
 
-// Settings: streaming services + account
-let providersCache = null;
+// Settings: recommendations + account
 async function openSettings() {
-  const mine = new Set((state.settings.services || []).map(Number));
   const isAnon = auth.currentUser?.isAnonymous;
   openSheet(`
-    <h2 class="sheet-title">Your streaming services</h2>
-    <p class="muted">Tonight favors what you can play right now.</p>
-    <div id="svc" class="svc-grid">${providersCache ? '' : Array.from({ length: 12 }, (_, i) => `<div class="svc ghost-tile" style="animation-delay:${i * 40}ms"></div>`).join('')}</div>
-    <button class="btn big wide top" id="svc-save">Save</button>
-    <hr>
     <h2 class="sheet-title small">Recommendations</h2>
     <label class="toggle"><input type="checkbox" id="classics" ${state.settings.includeClassics ? 'checked' : ''}><span></span>Include movies before 1980</label>
     <label class="toggle"><input type="checkbox" id="langs" ${state.settings.allLanguages ? 'checked' : ''}><span></span>Include movies not in English</label>
@@ -1949,21 +1932,6 @@ async function openSettings() {
       : `<p class="muted small">Signed in as ${esc(auth.currentUser?.email || 'you')}.</p><button class="btn ghost wide" id="out">Sign out</button>`}
     ${state.people.length ? `<button class="btn danger wide top" id="del-person">Delete ${esc(active().name)}'s profile</button>` : ''}`,
   async (root) => {
-    try {
-      providersCache ||= call('providers', { region: state.settings.region || 'US' }).catch((e) => { providersCache = null; throw e; });
-      const { providers } = await providersCache;
-      $('#svc', root).innerHTML = providers.map((p) => `
-        <button class="svc ${mine.has(p.id) ? 'on' : ''}" data-id="${p.id}" data-name="${esc(p.name)}">
-          ${p.logo ? `<img src="${p.logo}" alt="">` : ''}<span>${esc(p.name)}</span></button>`).join('');
-      $('#svc', root).onclick = (e) => { const b = e.target.closest('.svc'); if (b) b.classList.toggle('on'); };
-    } catch (e) { $('#svc', root).innerHTML = `<p class="error">${esc(friendlyError(e))}</p>`; }
-    $('#svc-save', root).onclick = async () => {
-      const on = [...root.querySelectorAll('.svc.on')];
-      await F.setDoc(uidRef(), { services: on.map((b) => Number(b.dataset.id)), serviceNames: on.map((b) => b.dataset.name), region: state.settings.region || 'US' }, { merge: true });
-      state.tonight.useServices = on.length > 0;
-      closeSheet();
-      toast('Saved');
-    };
     $('#classics', root).onchange = async (e) => {
       await F.setDoc(uidRef(), { includeClassics: e.target.checked }, { merge: true });
       for (const k of Object.keys(state.recs)) delete state.recs[k];
