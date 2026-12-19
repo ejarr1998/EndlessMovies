@@ -700,3 +700,4 @@ body.scan-min .scan-inline { display: flex; align-items: center; justify-content
 @media (prefers-reduced-motion: reduce) { .sc-card { animation: none; } .sc-card.keep:nth-of-type(3) { opacity: 1; } }
 body:not(.scan-min):has(#view .scan) .top, body:not(.scan-min):has(#view .scan) .nav, body:not(.scan-min):has(#view .scan) .live-pill { display: none !important; }
 body:not(.scan-min):has(#view .scan) { overflow: hidden; }
+details.more summary small { margin: 0 auto 0 8px; font-size: 12px; font-weight: 400; }
