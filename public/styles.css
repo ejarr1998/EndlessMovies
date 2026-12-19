@@ -519,7 +519,7 @@ details.more .label:first-of-type { margin-top: 4px; }
 .live-pill[hidden] { display: none; }
 
 /* Fusion: two orbs spiral into one while the session's picks are made. */
-.fusion { margin: 10px 0; }
+.fusion { margin: 34px 0 10px; }
 .fz-stage { position: relative; width: min(300px, 80vw); aspect-ratio: 1; margin: 0 auto; }
 .fz-orb { position: absolute; left: 50%; top: 50%; width: 34%; aspect-ratio: 1; margin: -17% 0 0 -17%; border-radius: 50%; mix-blend-mode: screen; animation: spiral 2.4s var(--ease) infinite alternate; }
 .fz-orb.a { background: radial-gradient(circle at 35% 35%, #fff, var(--a) 55%, transparent 72%); box-shadow: 0 0 50px var(--a); }
@@ -528,7 +528,7 @@ details.more .label:first-of-type { margin-top: 4px; }
 @keyframes spiral-b { from { transform: rotate(0deg) translateX(62%) rotate(0deg); } to { transform: rotate(200deg) translateX(8%) rotate(-200deg); } }
 .fz-core { position: absolute; inset: 38%; border-radius: 50%; background: radial-gradient(circle, #fff, transparent 65%); opacity: 0; animation: core 2.4s var(--ease) infinite alternate; }
 @keyframes core { 70% { opacity: 0; } to { opacity: .9; transform: scale(1.5); } }
-.fz-word { position: absolute; left: 50%; top: 50%; white-space: nowrap; font-size: 11.5px; font-weight: 600; color: var(--muted); transform: rotate(calc(var(--i) * 360deg / var(--k))) translateY(-150px) rotate(calc(var(--i) * -360deg / var(--k))) translate(-50%, -50%); animation: rise .6s var(--ease) both; animation-delay: calc(var(--i) * .15s); }
+.fz-word { position: absolute; left: 50%; top: 50%; white-space: nowrap; font-size: 11.5px; font-weight: 600; color: var(--muted); transform: rotate(calc(var(--i) * 360deg / var(--k))) translateY(min(-112px, -30vw)) rotate(calc(var(--i) * -360deg / var(--k))) translate(-50%, -50%); animation: rise .6s var(--ease) both; animation-delay: calc(var(--i) * .15s); }
 
 .quick { position: absolute; z-index: 3; top: 12px; right: 12px; display: flex; gap: 6px; }
 .q-btn { height: 36px; min-width: 36px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 999px; background: rgba(10, 12, 26, .62); border: 1px solid var(--line-hi); color: #fff; font: 600 12.5px var(--sans); text-decoration: none; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); transition: transform .2s var(--spring), box-shadow .3s; }

@@ -309,7 +309,7 @@ const cleanGenres = (v) => (Array.isArray(v) ? v : []).filter((g) => P.GENRES.in
  * Shared recommender for Discover, Tonight and live Together sessions.
  * people: loaded person records (with fingerprints, optionally `wants`).
  */
-async function runRecommend(uid, { people, data, region, myServices, serviceNames, includeClassics }) {
+async function runRecommend(uid, { people, data, region, myServices, serviceNames, includeClassics, keepAll = false }) {
   const moods = cleanMoods(data.moods || (data.mood ? [data.mood] : []));
   const genres = cleanGenres(data.genres);
   const eras = (Array.isArray(data.eras) ? data.eras : []).filter((e) => P.ERAS[e]);
@@ -372,7 +372,8 @@ async function runRecommend(uid, { people, data, region, myServices, serviceName
   if (useServices) {
     const avail = results.filter((r) => r.onYourServices.length);
     const rest = results.filter((r) => !r.onYourServices.length).map((r) => ({ ...r, unavailable: true }));
-    results = [...avail, ...rest.slice(0, Math.max(0, 4 - avail.length))];
+    // Live sessions keep everything (playable first); solo searches stay strict.
+    results = [...avail, ...(keepAll ? rest : rest.slice(0, Math.max(0, 4 - avail.length)))];
   }
   return results.slice(0, 10);
 }
@@ -501,7 +502,7 @@ exports.session = onCall(withSecrets(), async (req) => {
       const picks = await runRecommend(uid, {
         people,
         data: { maxRuntime: runtimes.length ? Math.min(...runtimes) : null, useServices: myServices.length > 0 },
-        region, myServices: [...new Set(myServices)], serviceNames: [...new Set(serviceNames)], includeClassics,
+        region, myServices: [...new Set(myServices)], serviceNames: [...new Set(serviceNames)], includeClassics, keepAll: true,
       });
       await ref.update({ status: 'done', picks, doneAt: Date.now() });
       return { started: true };
