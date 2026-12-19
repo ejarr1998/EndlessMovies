@@ -825,3 +825,29 @@ a.btn:not(.ghost) { color: #07080f; }
 .sheet.typing .sheet-panel { max-height: none; height: 100%; border-radius: 0; border: 0; padding-bottom: 16px; transition: none; }
 .sheet.typing .sheet-sub, .sheet.typing .grabber { display: none; }
 .sheet.typing .sheet-panel h2 { margin-top: 12px; }
+/* Bottom nav (Cinematic): docked bar, active tab marked by a bright top indicator + white icon/label */
+.nav { left: 0; right: 0; bottom: 0; transform: none; width: 100%; height: calc(var(--dock) + var(--safe-b)); padding: 0 max(8px, calc((100% - 520px) / 2)) var(--safe-b); border-radius: 0; border: 0; border-top: 1px solid rgba(255, 255, 255, .07); background: rgba(6, 7, 14, .92); box-shadow: 0 -12px 32px rgba(0, 0, 0, .5); }
+.nav .pill { all: unset; position: absolute; top: 0; left: max(8px, calc((100% - 520px) / 2)); width: calc((100% - 2 * max(8px, calc((100% - 520px) / 2))) / 5); height: 3px; pointer-events: none; transition: transform .45s var(--spring); }
+.nav .pill::before { content: ''; position: absolute; left: 50%; top: 0; width: 28px; height: 3px; margin-left: -14px; border-radius: 0 0 3px 3px; background: #fff; box-shadow: 0 0 14px 2px rgba(255, 255, 255, .45); }
+.nav button { gap: 4px; color: rgba(255, 255, 255, .45); font: 600 11px var(--sans); letter-spacing: 0; }
+.nav button svg { transition: transform .3s var(--spring); }
+.nav button.on { color: #fff; }
+.nav button.on svg { transform: translateY(-1px) scale(1.08); stroke-width: 2.1; }
+.nav button:active svg { transform: scale(.9); }
+/* Taste (Cinematic): poster-collage hero, style name, then fingerprint and the movies it came from */
+.taste.cine { padding-top: 0; }
+.th { position: relative; display: flex; align-items: flex-end; min-height: min(520px, 62dvh); margin: -8px calc(var(--gutter) * -1) 0; padding: 0 var(--gutter) 4px; overflow: hidden; }
+.th-art { position: absolute; inset: -10% -20% 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; transform: rotate(-8deg); opacity: .55; }
+.th-art img { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 10px; animation: rise .7s var(--ease) both; animation-delay: calc(var(--i) * 60ms); }
+.th-art img:nth-child(even) { margin-top: 40%; }
+.th::after { content: ''; position: absolute; inset: 0; background: radial-gradient(120% 70% at 20% 100%, color-mix(in srgb, var(--pc) 28%, transparent), transparent 60%), linear-gradient(to bottom, rgba(6, 7, 14, .55), rgba(6, 7, 14, .2) 30%, rgba(6, 7, 14, .75) 62%, var(--bg) 98%); }
+.th-c { position: relative; z-index: 1; width: 100%; }
+.th-tag { font: 700 11px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--cyan); }
+.th-name { margin: 8px 0 8px; font: 800 40px/1 var(--display); letter-spacing: -.035em; text-shadow: 0 2px 24px rgba(0, 0, 0, .5); }
+.th-name.long { font-size: 28px; line-height: 1.1; }
+.th-line { margin: 0 0 18px; font-size: 16px; line-height: 1.45; color: #e7e8f6; }
+.th-acts { display: flex; gap: 10px; }
+.th-acts .btn { min-height: 50px; }
+.th-radar .radar { display: block; width: min(100%, 340px); margin: 0 auto; }
+.taste.cine .fp-more { margin-top: 4px; }
+.th-favs .tile-art { border-radius: 10px; }

@@ -91,6 +91,14 @@ try {
   const saved = JSON.parse(localStorage.getItem('kindred.recs') || '{}');
   for (const [k, v] of Object.entries(saved)) if (v && Array.isArray(v.picks)) state.recs[k] = { picks: v.picks.map((pk) => ({ ...pk, _seen: false })), loading: false };
 } catch { /* ignore a corrupt cache */ }
+// The Tonight search and whether its results are showing survive leaving the app, until the user clears them.
+try {
+  const tn = JSON.parse(localStorage.getItem('kindred.tonightState') || 'null');
+  if (tn && tn.tonight && typeof tn.tonight === 'object') { state.tonight = { ...freshTonight(), ...tn.tonight }; state.tonightView = tn.view === 'results' ? 'results' : 'build'; }
+} catch { /* ignore */ }
+function persistTonight() {
+  try { localStorage.setItem('kindred.tonightState', JSON.stringify({ tonight: state.tonight, view: state.tonightView })); } catch { /* not critical */ }
+}
 function persistRecs() {
   const keep = {};
   // Keep the newest few result sets; live-session results come back from Firestore anyway.
@@ -347,7 +355,7 @@ function render() {
   }
   if (state.tab === 'discover') paint(view, `discover:${p.id}:${state.discoverView}`, viewDiscover(p), (v) => bindDiscover(v, p));
   if (state.tab === 'duel') { const d = state.duel; paint(view, `duel:${d.phase}:${d.round || 0}:${d.pair ? d.pair[0].id : ''}:${d.key || ''}`, viewDuel(), bindDuel); }
-  if (state.tab === 'tonight') paint(view, `tonight:${state.tonightView}`, viewTonight(), bindTonight);
+  if (state.tab === 'tonight') { persistTonight(); paint(view, `tonight:${state.tonightView}`, viewTonight(), bindTonight); }
   if (state.tab === 'together') paint(view, `together:${state.live.code || ''}:${state.togetherLocal}`, viewTogether(), bindTogether);
 }
 
@@ -658,28 +666,34 @@ function radar(series) {
 function viewTaste(p) {
   const fp = p.fingerprint;
   const building = state.building.has(p.id) || !fp;
+  if (building && !fp) return `<section class="taste reveal"><article class="fp-card" style="--pc:${p.color}"><div class="eyebrow">${esc(p.name)} · taste fingerprint</div>${decoder(p, state.decoded, state.buildT0[p.id] || Date.now())}</article></section>`;
+  const art = p.favorites.filter((f) => f.poster).slice(0, 8);
   return `
-  <section class="taste reveal">
-    <article class="fp-card" style="--pc:${p.color}">
-      <div class="eyebrow">${esc(p.name)} · taste fingerprint</div>
-      ${building && !fp ? decoder(p, state.decoded, state.buildT0[p.id] || Date.now()) : `
-        ${fp.name ? `<h1 class="fp-name">${esc(fp.name)}</h1><p class="fp-tagline">${esc(fp.tagline)}</p>` : `<h1 class="fp-name long">${esc(fp.headline)}</h1>`}
-        ${radar([{ traits: fp.traits, color: p.color }])}
-        <details class="fp-more"><summary>Why this fits you</summary><p>${esc(fp.summary)}</p></details>
-        ${traitBoard(fp)}
-        ${fp.coincidences?.length ? `<div class="not-row"><span>Not about</span>${fp.coincidences.slice(0, 4).map((x) => `<s>${esc(x)}</s>`).join('')}</div>` : ''}
-        ${fp.avoid?.length ? `<div class="not-row"><span>Steering clear</span>${fp.avoid.slice(0, 4).map((x) => `<i>${esc(x)}</i>`).join('')}</div>` : ''}`}
-    </article>
-    <div class="row gap">
-      <button class="btn big flex" id="to-discover" ${!fp ? 'disabled' : ''}>See my picks</button>
-      <button class="btn ghost" id="rebuild" ${building ? 'disabled' : ''}>${building && fp ? 'Updating…' : 'Rebuild'}</button>
-    </div>
-    <header class="section-head small"><h2>Favorites <span class="muted">${p.favorites.length}/${MAX_FAVS}</span></h2><button class="link" id="add-favs">Edit</button></header>
+  <section class="taste cine reveal" style="--pc:${p.color}">
+    <header class="th">
+      <div class="th-art" aria-hidden="true">${art.map((f, i) => `<img src="${f.poster}" alt="" style="--i:${i}">`).join('')}</div>
+      <div class="th-c">
+        <div class="th-tag">${esc(p.name)}’s taste</div>
+        ${fp.name ? `<h1 class="th-name">${esc(fp.name)}</h1><p class="th-line">${esc(fp.tagline)}</p>` : `<h1 class="th-name long">${esc(fp.headline)}</h1>`}
+        <div class="th-acts">
+          <button class="btn flex" id="to-discover">See my picks</button>
+          <button class="btn ghost" id="rebuild" ${building ? 'disabled' : ''}>${building ? 'Updating…' : 'Rebuild'}</button>
+        </div>
+      </div>
+    </header>
 
-    <div class="fav-grid">${p.favorites.map((f, i) => `
-      <button class="fav" data-fav="${f.id}" style="animation-delay:${Math.min(i, 20) * 30}ms">
-        ${f.poster ? `<img src="${f.poster}" alt="${esc(f.title)}">` : `<span class="noimg">${esc(f.title)}</span>`}
-        ${f.note ? '<span class="note-dot" title="You added a note">✎</span>' : ''}
+    <div class="rail-head"><h3>Your fingerprint</h3></div>
+    <div class="th-radar">${radar([{ traits: fp.traits, color: p.color }])}</div>
+    <details class="fp-more"><summary>Why this fits you</summary><p>${esc(fp.summary)}</p></details>
+    <div class="th-traits">${traitBoard(fp)}</div>
+    ${fp.coincidences?.length ? `<div class="not-row"><span>Not about</span>${fp.coincidences.slice(0, 4).map((x) => `<s>${esc(x)}</s>`).join('')}</div>` : ''}
+    ${fp.avoid?.length ? `<div class="not-row"><span>Steering clear</span>${fp.avoid.slice(0, 4).map((x) => `<i>${esc(x)}</i>`).join('')}</div>` : ''}
+
+    <div class="rail-head"><h3>Built from</h3><button class="link" id="add-favs">Edit ${p.favorites.length}/${MAX_FAVS}</button></div>
+    <div class="rail th-favs">${p.favorites.map((f, i) => `
+      <button class="tile" data-fav="${f.id}" style="animation-delay:${Math.min(i, 20) * 30}ms">
+        <span class="tile-art">${f.poster ? `<img src="${f.poster}" alt="" loading="lazy">` : `<span class="noimg">${esc(f.title)}</span>`}${f.note ? '<span class="note-dot" title="You added a note">✎</span>' : ''}</span>
+        <span class="tile-t">${esc(f.title)}</span><span class="tile-m">${f.year ?? ''}</span>
       </button>`).join('')}
     </div>
   </section>`;
@@ -1304,6 +1318,7 @@ function viewTonight() {
   const savedNow = t.savedId && searches.find((s) => s.id === t.savedId);
   const dirty = !savedNow || !sameSearch(savedNow, t);
   if (state.tonightView === 'results') {
+    if (!state.recs[key]) queueMicrotask(() => { if (!state.recs[key]) loadRecs(key, params); });
     return `
     <section class="results">
       <div class="res-top">
