@@ -47,11 +47,15 @@ const RUNTIMES = [[100, 'Under 100 min'], [120, 'Under 2 hrs'], [0, 'Any length'
 const GENRE_LIST = [[28, 'Action'], [35, 'Comedy'], [18, 'Drama'], [53, 'Thriller'], [80, 'Crime'], [878, 'Science Fiction'], [27, 'Horror'], [10749, 'Romance'], [12, 'Adventure'], [9648, 'Mystery'], [16, 'Animation'], [14, 'Fantasy'], [36, 'History'], [10752, 'War'], [99, 'Documentary'], [10751, 'Family'], [10402, 'Music'], [37, 'Western']];
 const gLabel = (n) => (n === 'Science Fiction' ? 'Sci-Fi' : n);
 const MAX_GENRES = 3;
+// Specific story types, finer than genres. Keys match the server's THEMES.
+const THEMES = [['proving', 'Proving ground'], ['rivals', 'Head to head'], ['bromance', 'Bromance'], ['revenge', 'Revenge'], ['heist', 'Heist'], ['underdog', 'Underdog'], ['con', 'Con game'], ['catmouse', 'Cat and mouse'], ['twist', 'Big twist'], ['bleak', 'Unhappy ending'], ['survival', 'Survival'], ['oneplace', 'One location'], ['timeloop', 'Time loop'], ['roadtrip', 'Road trip'], ['family', 'Found family'], ['coming', 'Coming of age'], ['outofwater', 'Fish out of water'], ['corruption', 'Power and corruption'], ['whodunit', 'Whodunit'], ['onrun', 'On the run'], ['obsession', 'Obsession']];
+const themeLabel = (k) => (THEMES.find(([x]) => x === k) || [, k])[1];
+const MAX_THEMES = 3;
 const MAX_REFS = 3;
 // Stremio deep link (stremio-addon-sdk docs/deep-links.md): movie detail by IMDb id, else a search.
 const stremioUrl = (m) => (m.imdbId ? `stremio:///detail/movie/${m.imdbId}/${m.imdbId}` : `stremio:///search?search=${encodeURIComponent(m.title)}`);
 const googleUrl = (m) => `https://www.google.com/search?q=${encodeURIComponent(`${m.title} ${m.year || ''} movie`)}`;
-const freshTonight = () => ({ moods: [], genres: [], refs: [], eras: [], discovery: '', maxRuntime: 0, who: [], useServices: true, savedId: null });
+const freshTonight = () => ({ moods: [], genres: [], themes: [], refs: [], eras: [], discovery: '', maxRuntime: 0, who: [], useServices: true, savedId: null });
 
 const state = {
   settings: {},
@@ -923,6 +927,9 @@ function viewLater(p, saved) {
 function moodGrid(sel) {
   return `<div class="mood-grid">${MOODS.map(([k, v, sub, g]) => `<button class="mood ${sel.includes(k) ? 'on' : ''}" data-mood="${k}" style="--g:${g}"><span>${v}</span>${sel.includes(k) ? `<i class="ord">${sel.indexOf(k) + 1}</i>` : ''}</button>`).join('')}</div>`;
 }
+function themeChips(sel) {
+  return `<div class="chips">${THEMES.map(([k, n]) => `<button class="chip ${sel.includes(k) ? 'on' : ''}" data-tth="${k}">${n}</button>`).join('')}</div>`;
+}
 function genreChips(sel) {
   return `<div class="chips">${GENRE_LIST.map(([, n]) => `<button class="chip ${sel.includes(n) ? 'on' : ''}" data-tg="${esc(n)}">${gLabel(n)}</button>`).join('')}</div>`;
 }
@@ -964,6 +971,8 @@ function bindPickers(root, get, set) {
     if (m) { const next = toggleIn(get().moods || [], m.dataset.mood, MAX_MOODS, 'moods'); if (next) set({ moods: next }); return true; }
     const g = e.target.closest('[data-tg]');
     if (g) { const next = toggleIn(get().genres || [], g.dataset.tg, MAX_GENRES, 'genres'); if (next) set({ genres: next }); return true; }
+    const th = e.target.closest('[data-tth]');
+    if (th) { const next = toggleIn(get().themes || [], th.dataset.tth, MAX_THEMES, 'story types'); if (next) set({ themes: next }); return true; }
     const un = e.target.closest('[data-unref]');
     if (un) { set({ refs: (get().refs || []).filter((r) => r.id !== Number(un.dataset.unref)) }); return true; }
     const pr = e.target.closest('[data-pickref]');
@@ -982,6 +991,7 @@ function formula(t) {
   const parts = [
     ...t.moods.map((k) => `<span class="f mood-f">${esc(MOODS.find((m) => m[0] === k)[1])}</span>`),
     ...t.genres.map((g) => `<span class="f genre-f">${gLabel(g)}</span>`),
+    ...(t.themes || []).map((k) => `<span class="f theme-f">${esc(themeLabel(k))}</span>`),
     ...t.refs.map((r) => `<span class="f ref-f">like ${esc(r.title)}</span>`),
   ];
   const extra = [
@@ -991,15 +1001,16 @@ function formula(t) {
   ].filter(Boolean).map((x) => `<span class="f soft">${x}</span>`);
   return [...parts, ...extra].join('<b class="plus">+</b>');
 }
-const searchSummary = (s) => [...s.moods.map((k) => MOODS.find((m) => m[0] === k)?.[1]), ...s.genres.map(gLabel), ...s.refs.map((r) => `like ${r.title}`)].filter(Boolean).join(' + ') || 'Anything good';
-const SEARCH_FIELDS = ['moods', 'genres', 'refs', 'eras', 'discovery', 'maxRuntime', 'useServices'];
+const searchSummary = (s) => [...s.moods.map((k) => MOODS.find((m) => m[0] === k)?.[1]), ...s.genres.map(gLabel), ...(s.themes || []).map(themeLabel), ...s.refs.map((r) => `like ${r.title}`)].filter(Boolean).join(' + ') || 'Anything good';
+const SEARCH_FIELDS = ['moods', 'genres', 'themes', 'refs', 'eras', 'discovery', 'maxRuntime', 'useServices'];
 // Firestore hands maps back with sorted keys, so compare with a key-order-proof stringify.
 const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort()) : x));
-const sameSearch = (a, b) => SEARCH_FIELDS.every((k) => canon(a[k] ?? null) === canon(b[k] ?? null));
+const blank = (v) => (v == null || (Array.isArray(v) && !v.length) ? null : v); // older saved searches have no themes
+const sameSearch = (a, b) => SEARCH_FIELDS.every((k) => canon(blank(a[k])) === canon(blank(b[k])));
 
 // Tonight: build an "I'm in this kind of mood" search, save it, rerun it.
 function tonightParams(t) {
-  return { personIds: t.who, moods: t.moods, genres: t.genres, refs: t.refs.map((r) => ({ id: r.id, title: r.title, year: r.year })), eras: t.eras, discovery: t.discovery || null, maxRuntime: t.maxRuntime || null, useServices: t.useServices };
+  return { personIds: t.who, moods: t.moods, genres: t.genres, themes: t.themes || [], refs: t.refs.map((r) => ({ id: r.id, title: r.title, year: r.year })), eras: t.eras, discovery: t.discovery || null, maxRuntime: t.maxRuntime || null, useServices: t.useServices };
 }
 // ---------- Face-off: pick a genre, then ten rounds of this-or-that ----------
 const DUEL_ROUNDS = 10;
@@ -1025,13 +1036,13 @@ function saveDuel() {
 const duelMovie = (m) => ({ id: m.id, title: m.title, year: m.year, poster: m.poster });
 const preloadPosters = (ms) => ms.forEach((m) => { if (m && m.poster) new Image().src = m.poster; });
 
-async function startDuel(genre) {
-  const d = state.duel = { phase: 'loading', genre, round: 0, choices: [], pool: [] };
+async function startDuel(genre, theme = null) {
+  const d = state.duel = { phase: 'loading', genre, theme, round: 0, choices: [], pool: [] };
   saveDuel();
   render();
   try {
     // English-language films only, well known enough to have an opinion on.
-    const pages = await Promise.all([1, 2, 3].map((page) => call('starter', { page, genre: genre || undefined, lang: 'en' }).then((r) => r.results).catch(() => [])));
+    const pages = await Promise.all([1, 2, 3].map((page) => call('starter', { page, genre: theme ? undefined : genre || undefined, theme: theme || undefined, lang: 'en' }).then((r) => r.results).catch(() => [])));
     const seen = new Set();
     const pool = pages.flat().filter((m) => m && m.poster && !seen.has(m.id) && seen.add(m.id));
     if (pool.length < 4) throw new Error('Couldn\u2019t find enough movies. Try another genre.');
@@ -1084,9 +1095,10 @@ function finishDuel() {
   const p = active();
   const params = { personIds: [p.id], duel: d.choices.map(({ win, lose }) => ({ win: { id: win.id, title: win.title, year: win.year }, lose: { id: lose.id, title: lose.title, year: lose.year } })) };
   const g = DUEL_GENRES.find(([id]) => id === d.genre);
-  if (d.genre && g) params.genres = [GENRE_LIST.find(([id]) => id === d.genre)[1]];
+  if (d.theme) params.themes = [d.theme];
+  else if (d.genre && g) params.genres = [GENRE_LIST.find(([id]) => id === d.genre)[1]];
   const key = `duel:${Date.now()}`;
-  state.duel = { phase: 'done', genre: d.genre, genreName: d.genre && g ? g[1] : '', key, params, winners: d.choices.map((c) => c.win) };
+  state.duel = { phase: 'done', genre: d.genre, theme: d.theme, genreName: d.theme ? themeLabel(d.theme) : d.genre && g ? g[1] : '', key, params, winners: d.choices.map((c) => c.win) };
   saveDuel();
   window.scrollTo({ top: 0 });
   loadRecs(key, params);
@@ -1127,8 +1139,11 @@ function viewDuel() {
     </section>`;
   }
   return `<section class="duel-pick">
-    <header class="section-head reveal"><h1>Face<em>-off</em></h1><p>Pick a genre. Choose between two movies, ten times. We\u2019ll read the pattern.</p></header>
+    <header class="section-head reveal"><h1>Face<em>-off</em></h1><p>Pick a genre or a story type. Choose between two movies, ten times. We\u2019ll read the pattern.</p></header>
+    <div class="label">Genre</div>
     <div class="duel-genres">${DUEL_GENRES.map(([id, name, a, b], i) => `<button class="dg ${id ? '' : 'wide'}" data-dg="${id}" style="--a:${a};--b:${b};--i:${i}"><span>${name}</span>${id ? '' : '<small>Any genre</small>'}</button>`).join('')}</div>
+    <div class="label">Or get specific</div>
+    <div class="duel-themes">${THEMES.map(([k, n], i) => `<button class="dt" data-dth="${k}" style="--i:${i}">${n}</button>`).join('')}</div>
   </section>`;
 }
 
@@ -1139,10 +1154,12 @@ function bindDuel(root) {
   root.onclick = (e) => {
     const g = e.target.closest('[data-dg]');
     if (g) { startDuel(Number(g.dataset.dg)); return; }
+    const th = e.target.closest('[data-dth]');
+    if (th) { startDuel(0, th.dataset.dth); return; }
     if (e.target.closest('[data-dquit]')) { state.duel = { phase: 'genre' }; saveDuel(); render(); return; }
     if (e.target.closest('[data-dskip]')) { duelSkip(); return; }
     if (e.target.closest('[data-dnew]')) { state.duel = { phase: 'genre' }; saveDuel(); transition(() => { render(); window.scrollTo({ top: 0 }); }); return; }
-    if (e.target.closest('[data-dagain]')) { startDuel(d.genre); return; }
+    if (e.target.closest('[data-dagain]')) { startDuel(d.genre, d.theme); return; }
     if (recClick) recClick(e);
   };
   if (d.phase === 'play') root.querySelectorAll('.duel-side').forEach(bindDuelSide);
@@ -1181,7 +1198,7 @@ function viewTonight() {
   const t = state.tonight;
   if (!t.who.length && active()) t.who = [active().id];
   t.who = t.who.filter(personById);
-  const hasInput = t.moods.length || t.genres.length || t.refs.length;
+  const hasInput = t.moods.length || t.genres.length || (t.themes || []).length || t.refs.length;
   const allReady = t.who.length && (hasInput || t.who.map(personById).some((p) => p.fingerprint));
   const params = tonightParams(t);
   const key = `tonight:${JSON.stringify(params)}`;
@@ -1206,6 +1223,8 @@ function viewTonight() {
     ${moodGrid(t.moods)}
     <div class="label">Genre <span class="hint-inline">optional</span></div>
     ${genreChips(t.genres)}
+    <div class="label">Story <span class="hint-inline">get specific</span></div>
+    ${themeChips(t.themes || [])}
     <div class="label">Like these <span class="hint-inline">feel, not plot</span></div>
     ${refPicker(t.refs)}
     <details class="more" ${state.tonightMore ? 'open' : ''}><summary>Era, length, streaming</summary>

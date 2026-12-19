@@ -644,3 +644,9 @@ body.duel-full { overflow: hidden; }
 .duel-again { display: flex; gap: 10px; margin-top: 16px; }
 /* While a search box has focus the keyboard is up: get the action bar out of the results. */
 #view:has(input[type=search]:focus) .go-bar, #view:has(input[type=search]:focus) .cta-bar { display: none; }
+.formula .theme-f { background: rgba(251, 191, 36, .14); color: #ffe3a3; }
+.duel-pick .label:first-of-type { margin-top: 4px; }
+.duel-themes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+.dt { position: relative; min-height: 52px; padding: 0 14px; border-radius: 16px; text-align: left; font: 600 14.5px var(--display); color: var(--ink); background: var(--surface); border: 1px solid var(--line); overflow: hidden; animation: rise .45s var(--spring) both; animation-delay: calc(var(--i) * 20ms); transition: transform .15s, border-color .2s; }
+.dt::before { content: ''; position: absolute; left: 0; top: 12px; bottom: 12px; width: 3px; border-radius: 0 3px 3px 0; background: linear-gradient(#ff3d81, #7c5cff, #22d3ee); }
+.dt:active { transform: scale(.96); border-color: var(--sel-line); }

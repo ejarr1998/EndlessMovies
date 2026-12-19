@@ -94,6 +94,32 @@ const RECS_SCHEMA = obj({
   picks: arr(PICK, 'Ranked best first.'),
 });
 
+
+// Specific story types, finer than TMDB genres. Keys are shared with the app and the TMDB keyword map.
+const THEMES = {
+  proving: 'Proving ground: recruits or contestants put through trials, tests or training to earn their place (like Kingsman, The Hunger Games, Ender\'s Game)',
+  rivals: 'Head to head: rivals trying to outdo each other in a contest of skill or wits (like The Prestige, Rush, Ford v Ferrari)',
+  bromance: 'Bromance: a friendship between men at the heart of the story',
+  revenge: 'Revenge: someone wronged settling the score',
+  heist: 'Heist: a crew planning and pulling off a job',
+  underdog: 'Underdog: long odds, someone nobody believes in',
+  con: 'Con game: grifters, scams and double-crosses',
+  catmouse: 'Cat and mouse: a hunter and a hunted, each trying to outthink the other',
+  twist: 'Big twist: a reveal that changes everything you watched',
+  bleak: 'Unhappy ending: no tidy resolution; it ends in loss or tragedy',
+  survival: 'Survival: staying alive against nature, a threat or the odds',
+  oneplace: 'One location: nearly all of it happens in a single place',
+  timeloop: 'Time loop: the same stretch of time, lived again and again',
+  roadtrip: 'Road trip: the journey is the story',
+  family: 'Found family: misfits who become each other\'s people',
+  coming: 'Coming of age: growing up, a turning point in a young life',
+  outofwater: 'Fish out of water: someone dropped into a world that isn\'t theirs',
+  corruption: 'Power and corruption: institutions, influence and what people do for them',
+  whodunit: 'Whodunit: a puzzle of who did it, solved alongside the detective',
+  onrun: 'On the run: fugitives, chases, nowhere safe to stop',
+  obsession: 'Obsession: someone consumed by one goal or person',
+};
+
 const MOODS = {
   tense: 'edge-of-the-seat tension',
   smart: 'smart and talky, dense with sharp dialogue',
@@ -139,15 +165,17 @@ function wantsLines(w, who) {
   const out = [];
   if (w.moods && w.moods.length) out.push(`${who} mood: ${w.moods.map((m) => MOODS[m]).join(' AND ')}.`);
   if (w.genres && w.genres.length) out.push(`${who} genre pick: ${w.genres.join(' or ')}.`);
+  if (w.themes && w.themes.length) out.push(`${who} story type: ${w.themes.map((k) => THEMES[k]).join(' AND ')}.`);
   if (w.refs && w.refs.length) out.push(`${who} reference movies (match their feel and craft, not their plot or subject; never recommend these titles):\n${w.refs.map(refBlock).join('\n')}`);
   return out;
 }
 
-function recommendPrompt({ people, count, moods = [], genres = [], refs = [], duel = [], eras = [], discovery, maxRuntime, minYear, services, exclude }) {
+function recommendPrompt({ people, count, moods = [], genres = [], themes = [], refs = [], duel = [], eras = [], discovery, maxRuntime, minYear, services, exclude }) {
   const together = people.length > 1;
   const constraints = [];
   if (moods.length) constraints.push(`Tonight's mood: ${moods.map((m) => MOODS[m]).join(' AND ')}. Every pick must satisfy ALL of these at once while still matching the fingerprint.`);
   if (genres.length) constraints.push(`They chose these genres for tonight, so every pick should belong to at least one: ${genres.join(', ')}. Inside that, still match on craft.`);
+  if (themes.length) constraints.push(`They want this specific kind of story, so every pick must clearly be one (from any genre unless genres are set above): ${themes.map((k) => THEMES[k]).join(' AND ')}. Say in "why" how it delivers that.`);
   if (refs.length) constraints.push(`Tonight they want something with the feel of these reference movies. Work out what they share in craft and deliver that; never recommend these titles:\n${refs.map(refBlock).join('\n')}`);
   if (duel.length) constraints.push(`They just played a head-to-head game: shown two movies at a time, they picked the one that pulled them in more. Read the pattern in what won and what lost (pacing, tone, scale, structure, how dark or light, how talky or visual), not the plots. Recommend fresh movies that fit the winners' side of that pattern and say in "why" which choices pointed there. Never recommend any of these titles:\n${duel.map((d) => `- chose ${d.win.title} (${d.win.year || '?'}) over ${d.lose.title} (${d.lose.year || '?'})`).join('\n')}`);
   for (const p of people) if (p.wants) constraints.push(...wantsLines(p.wants, `${p.name}'s`));
@@ -164,7 +192,7 @@ function recommendPrompt({ people, count, moods = [], genres = [], refs = [], du
 }
 
 module.exports = {
-  CATEGORIES, MOODS, ERAS, DISCOVERY, GENRES,
+  CATEGORIES, MOODS, THEMES, ERAS, DISCOVERY, GENRES,
   ANALYSIS_SCHEMA, FINGERPRINT_SCHEMA, RECS_SCHEMA,
   analysisPrompt, fingerprintPrompt, recommendPrompt,
 };
