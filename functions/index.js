@@ -6,7 +6,7 @@ const { setGlobalOptions } = require('firebase-functions/v2');
 const { defineSecret } = require('firebase-functions/params');
 const logger = require('firebase-functions/logger');
 const { initializeApp } = require('firebase-admin/app');
-const { getFirestore } = require('firebase-admin/firestore');
+const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 
 const { makeTmdb, slim, detail } = require('./lib/tmdb');
 const { askJSON, MODEL } = require('./lib/claude');
@@ -26,6 +26,8 @@ const DAILY_CLAUDE_LIMIT = 120; // per signed-in user, protects the API bill
 const DETAIL_VERSION = 2; // bump when the cached detail shape changes
 const MIN_YEAR = 1980; // default floor for recommendations
 const DETAIL_TTL_MS = 3 * 24 * 3600 * 1000; // streaming availability changes, so refresh every few days
+// TMDB genre ids, for the favorites picker's genre filter.
+const GENRE_IDS = { Action: 28, Adventure: 12, Animation: 16, Comedy: 35, Crime: 80, Documentary: 99, Drama: 18, Family: 10751, Fantasy: 14, History: 36, Horror: 27, Music: 10402, Mystery: 9648, Romance: 10749, 'Science Fiction': 878, Thriller: 53, War: 10752, Western: 37 };
 const ANALYSIS_VERSION = 1; // bump to re-analyze every movie after a prompt change
 
 const withSecrets = (opts = {}) => ({ secrets: [TMDB_KEY, ANTHROPIC_API_KEY, OMDB_KEY], timeoutSeconds: 540, memory: '512MiB', ...opts });
@@ -227,23 +229,32 @@ exports.search = onCall({ secrets: [TMDB_KEY] }, async (req) => {
   return { results };
 });
 
-// Poster grid for the "tap 5 to 20 movies you love" picker.
+// Poster grid for the "tap 5 to 20 movies you love" picker, optionally narrowed to one genre.
 exports.starter = onCall({ secrets: [TMDB_KEY] }, async (req) => {
   const uid = requireUser(req);
   const settings = await db.doc(`users/${uid}`).get();
-  const floor = settings.exists && settings.get('includeClassics') ? '0000' : String(MIN_YEAR);
+  const classics = settings.exists && settings.get('includeClassics');
+  const floor = classics ? '0000' : String(MIN_YEAR);
   const page = Math.max(1, Math.min(20, Number(req.data && req.data.page) || 1));
+  const genre = Number(req.data && req.data.genre) || 0;
+  if (genre && !Object.values(GENRE_IDS).includes(genre)) throw new HttpsError('invalid-argument', 'Unknown genre.');
   const t = tmdb();
-  const [top, pop] = await Promise.all([
-    t.get('/movie/top_rated', { page }),
-    t.get('/discover/movie', { page, sort_by: 'vote_count.desc', 'vote_count.gte': 3000, 'primary_release_date.gte': '1985-01-01', with_original_language: 'en' }),
-  ]);
+  const since = classics ? undefined : `${MIN_YEAR}-01-01`;
+  const [a, b] = await Promise.all(genre
+    ? [
+      t.get('/discover/movie', { page, with_genres: genre, sort_by: 'vote_count.desc', 'vote_count.gte': 1500, 'primary_release_date.gte': since }),
+      t.get('/discover/movie', { page, with_genres: genre, sort_by: 'vote_average.desc', 'vote_count.gte': 2500, 'primary_release_date.gte': since }),
+    ]
+    : [
+      t.get('/discover/movie', { page, sort_by: 'vote_count.desc', 'vote_count.gte': 3000, 'primary_release_date.gte': '1985-01-01', with_original_language: 'en' }),
+      t.get('/movie/top_rated', { page }),
+    ]);
   const cutoff = new Date(Date.now() - 120 * 24 * 3600 * 1000).toISOString().slice(0, 10);
   const seen = new Set();
   const merged = [];
-  const a = pop.results || [], b = top.results || [];
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    for (const m of [a[i], b[i]]) {
+  const x = a.results || [], y = b.results || [];
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    for (const m of [x[i], y[i]]) {
       // Only established movies people have actually seen: released a while ago, plenty of votes.
       if (m && m.poster_path && !seen.has(m.id) && m.release_date && m.release_date <= cutoff && m.release_date.slice(0, 4) >= floor && (m.vote_count || 0) >= 1500) { seen.add(m.id); merged.push(slim(m)); }
     }
@@ -277,38 +288,55 @@ exports.fingerprint = onCall(withSecrets(), async (req) => {
   return { fingerprint: await buildFingerprint(uid, person) };
 });
 
-exports.recommend = onCall(withSecrets(), async (req) => {
-  const uid = requireUser(req);
-  const data = req.data || {};
-  const ids = Array.isArray(data.personIds) ? [...new Set(data.personIds)].slice(0, 4) : [];
-  if (!ids.length) throw new HttpsError('invalid-argument', 'Pick who is watching.');
+/** Reference movies for a search: title plus the shared, cached craft analysis. */
+async function loadRefs(uid, refs) {
+  const list = (Array.isArray(refs) ? refs : []).filter((r) => r && Number.isInteger(Number(r.id))).slice(0, 4);
+  return mapLimit(list, 4, async (r) => {
+    try {
+      const { detail: d, analysis: a } = await getAnalysis(uid, Number(r.id));
+      return { id: d.id, title: d.title, year: d.year, appeal: a.appeal, traits: a.traits };
+    } catch (err) {
+      logger.warn('ref analysis failed', r.id, err.message);
+      return { id: Number(r.id), title: String(r.title || '').slice(0, 80), year: Number(r.year) || null };
+    }
+  });
+}
 
-  const userSnap = await db.doc(`users/${uid}`).get();
-  const region = (userSnap.exists && userSnap.get('region')) || 'US';
-  const myServices = (userSnap.exists && userSnap.get('services')) || [];
+const cleanMoods = (v) => (Array.isArray(v) ? v : []).filter((m) => P.MOODS[m]).slice(0, 4);
+const cleanGenres = (v) => (Array.isArray(v) ? v : []).filter((g) => P.GENRES.includes(g)).slice(0, 4);
 
-  const people = [];
-  for (const pid of ids) people.push(await ensureFingerprint(uid, await loadPerson(uid, pid)));
-
-  const moods = (Array.isArray(data.moods) ? data.moods : data.mood ? [data.mood] : []).filter((m) => P.MOODS[m]).slice(0, 4);
+/**
+ * Shared recommender for Discover, Tonight and live Together sessions.
+ * people: loaded person records (with fingerprints, optionally `wants`).
+ */
+async function runRecommend(uid, { people, data, region, myServices, serviceNames, includeClassics }) {
+  const moods = cleanMoods(data.moods || (data.mood ? [data.mood] : []));
+  const genres = cleanGenres(data.genres);
   const eras = (Array.isArray(data.eras) ? data.eras : []).filter((e) => P.ERAS[e]);
   const discovery = P.DISCOVERY[data.discovery] ? data.discovery : null;
   const maxRuntime = Number(data.maxRuntime) > 0 ? Number(data.maxRuntime) : null;
   const useServices = !!data.useServices && myServices.length > 0;
-  const tonight = !!(moods.length || eras.length || discovery || maxRuntime || useServices);
+  const refs = await loadRefs(uid, data.refs);
+  const wantGenres = new Set([...genres, ...people.flatMap((p) => (p.wants && p.wants.genres) || [])]);
+  const tonight = !!(moods.length || genres.length || refs.length || eras.length || discovery || maxRuntime || useServices || people.some((p) => p.wants));
 
   const excludeIds = new Set((Array.isArray(data.exclude) ? data.exclude : []).map(Number));
   const excludeTitles = [];
+  for (const r of [...refs, ...people.flatMap((p) => (p.wants && p.wants.refs) || [])]) { excludeIds.add(r.id); excludeTitles.push(`${r.title} (${r.year})`); }
   for (const p of people) {
     for (const f of p.favorites) { excludeIds.add(f.id); excludeTitles.push(`${f.title} (${f.year})`); }
     for (const [fid, f] of Object.entries(p.feedback || {})) { excludeIds.add(Number(fid)); excludeTitles.push(`${f.title} (${f.year})`); }
   }
   for (const t of (Array.isArray(data.excludeTitles) ? data.excludeTitles : []).slice(0, 60)) excludeTitles.push(String(t).slice(0, 80));
 
-  const serviceNames = useServices ? (userSnap.get('serviceNames') || []) : [];
-  const minYear = userSnap.exists && userSnap.get('includeClassics') ? null : MIN_YEAR;
+  const minYear = includeClassics ? null : MIN_YEAR;
   const count = tonight ? 18 : 14;
-  const { system, user } = P.recommendPrompt({ people, count, moods, eras, discovery, maxRuntime, minYear: eras.includes('classic') ? null : minYear, services: serviceNames, exclude: [...new Set(excludeTitles)] });
+  const { system, user } = P.recommendPrompt({
+    people, count, moods, genres, refs, eras, discovery, maxRuntime,
+    minYear: eras.includes('classic') ? null : minYear,
+    services: useServices ? serviceNames : [],
+    exclude: [...new Set(excludeTitles)],
+  });
   const { picks } = await claude(uid, { system, user, schema: P.RECS_SCHEMA, effort: 'medium' });
 
   const verified = await mapLimit(picks, 6, async (pick) => {
@@ -330,20 +358,159 @@ exports.recommend = onCall(withSecrets(), async (req) => {
     if (eras.length && r.movie.year && !eras.some((e) => r.movie.year >= P.ERAS[e][0] - 1 && r.movie.year <= P.ERAS[e][1] + 1)) return false;
     return true;
   });
+  // Genre is a soft filter: in-genre picks first, others only to fill a thin list.
+  if (wantGenres.size) {
+    const inGenre = results.filter((r) => r.movie.genres.some((g) => wantGenres.has(g)));
+    results = inGenre.length >= 5 ? inGenre : [...inGenre, ...results.filter((r) => !inGenre.includes(r))];
+  }
 
   const svc = new Set(myServices.map(Number));
   // A movie on "HBO Max Amazon Channel" still counts for someone who has HBO Max.
-  const svcNames = ((userSnap.exists && userSnap.get('serviceNames')) || []).map((n) => n.toLowerCase());
+  const svcNames = serviceNames.map((n) => n.toLowerCase());
   const mine = (p) => svc.has(p.id) || svcNames.some((n) => p.name.toLowerCase().startsWith(n));
-  results = results.map((r) => {
-    const onMine = [...r.movie.providers.stream, ...r.movie.providers.free].filter(mine);
-    return { ...r, onYourServices: onMine };
-  });
+  results = results.map((r) => ({ ...r, onYourServices: [...r.movie.providers.stream, ...r.movie.providers.free].filter(mine) }));
   if (useServices) {
     const avail = results.filter((r) => r.onYourServices.length);
     const rest = results.filter((r) => !r.onYourServices.length).map((r) => ({ ...r, unavailable: true }));
     results = [...avail, ...rest.slice(0, Math.max(0, 4 - avail.length))];
   }
+  return results.slice(0, 10);
+}
 
-  return { picks: results.slice(0, 10), people: people.map((p) => ({ id: p.id, name: p.name })) };
+exports.recommend = onCall(withSecrets(), async (req) => {
+  const uid = requireUser(req);
+  const data = req.data || {};
+  const ids = Array.isArray(data.personIds) ? [...new Set(data.personIds)].slice(0, 4) : [];
+  if (!ids.length) throw new HttpsError('invalid-argument', 'Pick who is watching.');
+  const userSnap = await db.doc(`users/${uid}`).get();
+  const people = [];
+  for (const pid of ids) people.push(await ensureFingerprint(uid, await loadPerson(uid, pid)));
+  const picks = await runRecommend(uid, {
+    people, data,
+    region: (userSnap.exists && userSnap.get('region')) || 'US',
+    myServices: (userSnap.exists && userSnap.get('services')) || [],
+    serviceNames: (userSnap.exists && userSnap.get('serviceNames')) || [],
+    includeClassics: userSnap.exists && !!userSnap.get('includeClassics'),
+  });
+  return { picks, people: people.map((p) => ({ id: p.id, name: p.name })) };
+});
+
+// ---------- live Together sessions ----------
+// sessions/{code}: each person joins from their own phone, fills in their own choices
+// (written straight to Firestore), taps ready, and the last one in triggers `go`.
+
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const SESSION_TTL_MS = 24 * 3600 * 1000;
+const MAX_MEMBERS = 2;
+
+function memberEntry(person, extra = {}) {
+  return { name: person.data.name || 'Guest', color: person.data.color || '#22d3ee', personId: person.data.id, ready: false, moods: [], genres: [], refs: [], maxRuntime: 0, useServices: true, joinedAt: Date.now(), ...extra };
+}
+
+async function openSession(code) {
+  const ref = db.doc(`sessions/${String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8)}`);
+  const snap = await ref.get();
+  if (!snap.exists || Date.now() - (snap.get('createdAt') || 0) > SESSION_TTL_MS) throw new HttpsError('not-found', 'That session code has expired or does not exist.');
+  return { ref, snap };
+}
+
+exports.session = onCall(withSecrets(), async (req) => {
+  const uid = requireUser(req);
+  const data = req.data || {};
+  const action = data.action;
+
+  if (action === 'create') {
+    const person = await loadPerson(uid, data.personId);
+    for (let i = 0; i < 8; i++) {
+      const code = Array.from({ length: 5 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
+      const ref = db.doc(`sessions/${code}`);
+      const ok = await db.runTransaction(async (tx) => {
+        if ((await tx.get(ref)).exists) return false;
+        tx.set(ref, { host: uid, createdAt: Date.now(), status: 'open', round: 1, picks: [], error: null, members: { [uid]: memberEntry(person) } });
+        return true;
+      });
+      if (ok) return { code };
+    }
+    throw new HttpsError('unavailable', 'Could not make a code. Try again.');
+  }
+
+  const { ref } = await openSession(data.code);
+
+  if (action === 'join') {
+    const person = await loadPerson(uid, data.personId);
+    await db.runTransaction(async (tx) => {
+      const s = (await tx.get(ref)).data();
+      const members = s.members || {};
+      if (members[uid]) { tx.update(ref, { [`members.${uid}.personId`]: person.data.id, [`members.${uid}.name`]: person.data.name, [`members.${uid}.color`]: person.data.color }); return; }
+      if (Object.keys(members).length >= MAX_MEMBERS) throw new HttpsError('failed-precondition', 'This session is full.');
+      // The second person gets a color that differs from the host's.
+      const used = Object.values(members).map((m) => m.color);
+      const color = used.includes(person.data.color) ? ['#22d3ee', '#ff3d81', '#b6ff5c', '#ffb547'].find((c) => !used.includes(c)) : person.data.color;
+      tx.update(ref, { [`members.${uid}`]: memberEntry(person, { color }) });
+    });
+    return { code: ref.id };
+  }
+
+  const snap = await ref.get();
+  const s = snap.data();
+  if (!s.members || !s.members[uid]) throw new HttpsError('permission-denied', 'Join the session first.');
+
+  if (action === 'leave') {
+    await db.runTransaction(async (tx) => {
+      const cur = (await tx.get(ref)).data();
+      const left = Object.keys(cur.members || {}).filter((k) => k !== uid);
+      if (!left.length) tx.delete(ref);
+      else tx.update(ref, { [`members.${uid}`]: FieldValue.delete(), status: 'open', picks: [] });
+    });
+    return { ok: true };
+  }
+
+  if (action === 'reset') {
+    const upd = { status: 'open', picks: [], error: null, round: (s.round || 1) + 1 };
+    for (const k of Object.keys(s.members)) upd[`members.${k}.ready`] = false;
+    await ref.update(upd);
+    return { ok: true };
+  }
+
+  if (action === 'go') {
+    const claimed = await db.runTransaction(async (tx) => {
+      const cur = (await tx.get(ref)).data();
+      const ms = Object.values(cur.members || {});
+      if (cur.status !== 'open' || ms.length < 2 || !ms.every((m) => m.ready)) return false;
+      tx.update(ref, { status: 'cooking', cookingAt: Date.now(), error: null });
+      return true;
+    });
+    if (!claimed) return { started: false };
+    try {
+      const people = [];
+      let myServices = [], serviceNames = [], region = 'US', includeClassics = false;
+      const runtimes = [];
+      for (const [mUid, m] of Object.entries(s.members)) {
+        const person = await ensureFingerprint(mUid, await loadPerson(mUid, m.personId));
+        const refs = await loadRefs(mUid, m.refs);
+        person.name = m.name || person.name;
+        person.wants = { moods: cleanMoods(m.moods), genres: cleanGenres(m.genres), refs };
+        people.push(person);
+        if (Number(m.maxRuntime) > 0) runtimes.push(Number(m.maxRuntime));
+        const us = await db.doc(`users/${mUid}`).get();
+        if (us.exists) {
+          if (m.useServices) { myServices = myServices.concat(us.get('services') || []); serviceNames = serviceNames.concat(us.get('serviceNames') || []); }
+          if (mUid === s.host) { region = us.get('region') || 'US'; includeClassics = !!us.get('includeClassics'); }
+        }
+      }
+      const picks = await runRecommend(uid, {
+        people,
+        data: { maxRuntime: runtimes.length ? Math.min(...runtimes) : null, useServices: myServices.length > 0 },
+        region, myServices: [...new Set(myServices)], serviceNames: [...new Set(serviceNames)], includeClassics,
+      });
+      await ref.update({ status: 'done', picks, doneAt: Date.now() });
+      return { started: true };
+    } catch (err) {
+      logger.error('session go failed', err);
+      await ref.update({ status: 'error', error: err.message || 'Something went wrong.' });
+      throw err instanceof HttpsError ? err : new HttpsError('internal', err.message);
+    }
+  }
+
+  throw new HttpsError('invalid-argument', 'Unknown action.');
 });

@@ -82,7 +82,7 @@ function fingerprintPrompt({ name, favorites, liked, disliked, pinned, removed }
 const PICK = obj({
   title: str('Exact original release title.'),
   year: int('Release year, used to verify the title.'),
-  why: str('One or two sentences, written to the viewer, on why this matches. Name the craft, not the plot. Mention the surprising cross-genre leap when there is one.'),
+  why: str('One sentence, at most 30 words, written to the viewer, on why this matches. Name the craft, not the plot. Mention the surprising cross-genre leap when there is one.'),
   matched: arr({ type: 'string' }, 'Two to four trait labels, copied exactly from the fingerprint(s), that this movie delivers.'),
   for_each: arr(obj({ person: str('Person name.'), reason: str('A short clause on why this person will like it.') }), 'Only when recommending for two or more people: one entry per person. Otherwise empty.'),
   match: int('Match strength 50 to 99.'),
@@ -121,23 +121,43 @@ function fingerprintBlock(p) {
   return `${p.name}'s fingerprint: "${fp.headline}"\n${fp.summary}\nTraits:\n${traits}\nAvoid: ${(fp.avoid || []).join('; ') || 'nothing noted'}\nCoincidental genres to ignore: ${(fp.coincidences || []).join('; ') || 'none'}\nTheir favorites: ${favs}`;
 }
 
-function recommendPrompt({ people, count, moods = [], eras = [], discovery, maxRuntime, minYear, services, exclude }) {
+const GENRES = ['Action', 'Adventure', 'Animation', 'Comedy', 'Crime', 'Documentary', 'Drama', 'Family', 'Fantasy', 'History', 'Horror', 'Music', 'Mystery', 'Romance', 'Science Fiction', 'Thriller', 'War', 'Western'];
+
+function refBlock(r) {
+  const traits = (r.traits || []).slice(0, 6).map((t) => `    - [${t.category}] ${t.label}`).join('\n');
+  return `  * ${r.title} (${r.year})${r.appeal ? `: ${r.appeal}` : ''}${traits ? `\n${traits}` : ''}`;
+}
+
+/** One person's choices for tonight, used by Tonight searches and live Together sessions. */
+function wantsLines(w, who) {
+  const out = [];
+  if (w.moods && w.moods.length) out.push(`${who} mood: ${w.moods.map((m) => MOODS[m]).join(' AND ')}.`);
+  if (w.genres && w.genres.length) out.push(`${who} genre pick: ${w.genres.join(' or ')}.`);
+  if (w.refs && w.refs.length) out.push(`${who} reference movies (match their feel and craft, not their plot or subject; never recommend these titles):\n${w.refs.map(refBlock).join('\n')}`);
+  return out;
+}
+
+function recommendPrompt({ people, count, moods = [], genres = [], refs = [], eras = [], discovery, maxRuntime, minYear, services, exclude }) {
   const together = people.length > 1;
   const constraints = [];
   if (moods.length) constraints.push(`Tonight's mood: ${moods.map((m) => MOODS[m]).join(' AND ')}. Every pick must satisfy ALL of these at once while still matching the fingerprint.`);
+  if (genres.length) constraints.push(`They chose these genres for tonight, so every pick should belong to at least one: ${genres.join(', ')}. Inside that, still match on craft.`);
+  if (refs.length) constraints.push(`Tonight they want something with the feel of these reference movies. Work out what they share in craft and deliver that; never recommend these titles:\n${refs.map(refBlock).join('\n')}`);
+  for (const p of people) if (p.wants) constraints.push(...wantsLines(p.wants, `${p.name}'s`));
+  if (together && people.some((p) => p.wants)) constraints.push('Each person filled in their own choices separately. Find picks that honor both sets of choices at once; when they conflict, find the movie that bridges them and say how in for_each.');
   if (eras.length) constraints.push(`Only movies released in: ${eras.map((e) => `${ERAS[e][0]}-${ERAS[e][1]}`).join(' or ')}.`);
   if (discovery && DISCOVERY[discovery]) constraints.push(DISCOVERY[discovery]);
   if (maxRuntime) constraints.push(`Runtime must be ${maxRuntime} minutes or less.`);
   if (minYear) constraints.push(`Only movies released in ${minYear} or later.`);
   if (services && services.length) constraints.push(`Strongly prefer movies currently streaming in the US on: ${services.join(', ')}. Availability is verified afterwards, so suggest extra options.`);
   return {
-    system: `You are Kindred's recommender.\n${CORE_IDEA}\nRecommend real, released feature films that match the viewer's fingerprint on craft. Range across genres, decades and countries: at least half the picks should come from a different genre than most of their favorites. Mix well-known titles with under-seen gems. Never recommend a movie only because it shares a subject, star or genre with a favorite.`,
+    system: `You are Kindred's recommender.\n${CORE_IDEA}\nRecommend real, released feature films that match the viewer's fingerprint on craft. Range across genres, decades and countries: unless tonight's genres are fixed, at least half the picks should come from a different genre than most of their favorites. Mix well-known titles with under-seen gems. Never recommend a movie only because it shares a subject, star or genre with a favorite. Keep "why" to one tight sentence.`,
     user: `${together ? `Find movies that ${people.map((p) => p.name).join(' and ')} will BOTH enjoy. Favor the overlap of their fingerprints; a pick must deliver at least one core trait for each person and nothing either one avoids.` : `Find movies for ${people[0].name}.`}\n\n${people.map(fingerprintBlock).join('\n\n')}\n\n${constraints.join('\n')}\n\nDo not suggest any of these (already seen, rated or shown): ${exclude.join('; ') || 'none'}\n\nReturn ${count} picks.`,
   };
 }
 
 module.exports = {
-  CATEGORIES, MOODS, ERAS, DISCOVERY,
+  CATEGORIES, MOODS, ERAS, DISCOVERY, GENRES,
   ANALYSIS_SCHEMA, FINGERPRINT_SCHEMA, RECS_SCHEMA,
   analysisPrompt, fingerprintPrompt, recommendPrompt,
 };

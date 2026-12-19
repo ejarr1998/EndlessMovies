@@ -18,5 +18,16 @@ service cloud.firestore {
       allow read: if request.auth != null;
       allow write: if false;
     }
+    // Live Together sessions. Anyone signed in who knows the code can read it; a member can
+    // only edit their own entry while the session is open. Everything else goes through functions.
+    match /sessions/{code} {
+      allow get: if request.auth != null;
+      allow list, create, delete: if false;
+      allow update: if request.auth != null
+        && request.auth.uid in resource.data.members
+        && resource.data.status == 'open'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+        && request.resource.data.members.diff(resource.data.members).affectedKeys().hasOnly([request.auth.uid]);
+    }
   }
 }
