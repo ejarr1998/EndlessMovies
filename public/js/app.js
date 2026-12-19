@@ -1475,7 +1475,7 @@ function viewTonight() {
     <section class="results">
       <div class="res-top">
         <button class="back" data-back aria-label="Back to Tonight">${icon('<path d="M15 5l-7 7 7 7"/>')}<span>${esc(savedNow ? savedNow.name : searchSummary(t))}</span></button>
-        <button class="res-save ${!dirty ? 'on' : ''}" data-savesearch ${!dirty ? 'disabled' : ''}>${!dirty ? 'Saved' : savedNow ? 'Update' : 'Save search'}</button>
+        <span class="res-acts"><button class="res-save ${!dirty ? 'on' : ''}" data-savesearch ${!dirty ? 'disabled' : ''}>${!dirty ? 'Saved' : savedNow ? 'Update' : 'Save'}</button><button class="res-save res-new" data-new>${icon('<path d="M12 5v14M5 12h14"/>')}New search</button></span>
       </div>
       ${recList(key, params, '', { railTitle: 'More for this mood' })}
     </section>`;
@@ -1501,7 +1501,7 @@ function viewTonight() {
         <span class="vibe-art">${posters.map((f) => `<img src="${TMDB_POSTER(f)}" alt="" loading="lazy">`).join('')}</span>
         <b>${name}</b><small>${sub}</small>
       </button>`).join('')}</div>
-    <div class="b-head"><h2>Build your own</h2>${hasInput || filterSummary(t).length ? '<button class="link" data-new>Clear</button>' : ''}</div>
+    <div class="b-head"><h2>Build your own</h2>${hasInput || filterSummary(t).length || t.savedId ? `<button class="res-save res-new" data-new>${icon('<path d="M12 5v14M5 12h14"/>')}New search</button>` : ''}</div>
     <div class="b-rows">${rows.map(([k, label, vals]) => `<button class="b-row" data-sheet="${k}"><span class="k">${label}</span><span class="v">${vals}</span><span class="chev" aria-hidden="true">${icon('<path d="M9 5l7 7-7 7"/>')}</span></button>`).join('')}</div>
     <div class="go-bar">
       <button class="btn ghost" data-savesearch ${!dirty || !hasInput ? 'disabled' : ''}>${savedNow ? (dirty ? 'Update' : 'Saved') : 'Save'}</button>
@@ -1621,7 +1621,7 @@ function bindTonight(root) {
       render();
       return;
     }
-    if (e.target.closest('[data-new]')) { state.tonight = { ...freshTonight(), who: t.who, useServices: !!(state.settings.services || []).length }; transition(render); return; }
+    if (e.target.closest('[data-new]')) { state.tonight = { ...freshTonight(), who: t.who, useServices: !!(state.settings.services || []).length }; state.tonightView = 'build'; transition(() => { render(); window.scrollTo({ top: 0 }); }); return; }
     const sv = e.target.closest('[data-saved]');
     if (sv) {
       const s = (state.settings.searches || []).find((x) => x.id === sv.dataset.saved);

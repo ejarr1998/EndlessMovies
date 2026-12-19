@@ -902,3 +902,8 @@ a.btn:not(.ghost) { color: #07080f; }
 .actor-chip em { font-style: normal; color: var(--muted); }
 .ac-row .face { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; object-position: center 15%; aspect-ratio: auto; }
 .taste-toggle { position: relative; } .taste-toggle input { width: 1px; height: 1px; left: 0; top: 0; } html, body { overflow-x: clip; }
+/* New search */
+.res-acts { display: flex; gap: 8px; flex: 0 0 auto; }
+.res-new { display: inline-flex; align-items: center; gap: 4px; background: #fff; color: #07080f; border-color: #fff; }
+.res-new svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+.b-head .res-new { min-height: 36px; }
