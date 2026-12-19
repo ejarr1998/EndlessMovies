@@ -44,7 +44,19 @@ const state = {
   together: [],
   pickerOpen: false,
   building: new Set(), // person ids whose fingerprint is being rebuilt
+  discoverView: 'picks', // 'picks' | 'later'
 };
+
+// Recommendations survive a refresh: they're kept on this device until replaced.
+try {
+  const saved = JSON.parse(localStorage.getItem('kindred.recs') || '{}');
+  for (const [k, v] of Object.entries(saved)) if (v && Array.isArray(v.picks)) state.recs[k] = { picks: v.picks.map((pk) => ({ ...pk, _seen: false })), loading: false };
+} catch { /* ignore a corrupt cache */ }
+function persistRecs() {
+  const keep = {};
+  for (const [k, v] of Object.entries(state.recs)) if (v.picks?.length) keep[k] = { picks: v.picks.map(({ _seen, _fb, ...rest }) => rest) };
+  try { localStorage.setItem('kindred.recs', JSON.stringify(keep)); } catch { /* storage full: not critical */ }
+}
 
 const active = () => state.people.find((p) => p.id === state.activeId) || state.people[0] || null;
 const personById = (id) => state.people.find((p) => p.id === id);
@@ -159,6 +171,33 @@ function maybeRefine(personIds) {
   }
 }
 
+// ---------- watch later ----------
+const isSaved = (pid, id) => !!personById(pid)?.watchlist?.[id];
+
+function watchEntry(m, pick = {}) {
+  const where = [...(m.providers?.stream || []), ...(m.providers?.free || [])];
+  return {
+    id: m.id, title: m.title, year: m.year ?? null, poster: m.poster ?? null, runtime: m.runtime ?? null,
+    why: pick.why || '', matched: pick.matched || [], link: m.providers?.link || null,
+    where: where.filter((pv, i) => !where.slice(0, i).some((q) => pv.name.startsWith(q.name))).slice(0, 4),
+    addedAt: Date.now(),
+  };
+}
+
+/** Save to (or remove from) Watch Later for everyone the pick was made for. */
+async function toggleSaved(personIds, m, pick) {
+  const saved = personIds.every((pid) => isSaved(pid, m.id));
+  for (const pid of personIds) {
+    const p = personById(pid);
+    if (!p) continue;
+    p.watchlist = { ...(p.watchlist || {}) };
+    if (saved) delete p.watchlist[m.id]; else p.watchlist[m.id] = watchEntry(m, pick);
+    await F.updateDoc(personRef(pid), { [`watchlist.${m.id}`]: saved ? F.deleteField() : watchEntry(m, pick) });
+  }
+  toast(saved ? 'Removed from Watch Later' : personIds.length > 1 ? 'Saved to Watch Later for both of you' : 'Saved to Watch Later');
+  render();
+}
+
 async function loadRecs(key, params, more = false) {
   const cur = state.recs[key] || { picks: [] };
   state.recs[key] = { ...cur, loading: true, error: null };
@@ -168,6 +207,7 @@ async function loadRecs(key, params, more = false) {
     const excludeTitles = more ? cur.picks.map((p) => `${p.movie.title} (${p.movie.year})`) : [];
     const res = await call('recommend', { ...params, exclude, excludeTitles });
     state.recs[key] = { picks: more ? [...cur.picks, ...res.picks] : res.picks, loading: false, people: res.people };
+    persistRecs();
   } catch (e) {
     state.recs[key] = { ...cur, loading: false, error: friendlyError(e) };
   }
@@ -208,7 +248,7 @@ function render() {
     if (pickerMode(p)) { view.innerHTML = viewPicker(p); view.dataset.picker = p.id; bindPicker(view, p); }
     else { view.innerHTML = viewTaste(p); bindTaste(view, p); }
   }
-  if (state.tab === 'discover') { view.innerHTML = viewDiscover(p); bindRecs(view); }
+  if (state.tab === 'discover') { view.innerHTML = viewDiscover(p); bindDiscover(view, p); }
   if (state.tab === 'tonight') { view.innerHTML = viewTonight(); bindTonight(view); }
   if (state.tab === 'together') { view.innerHTML = viewTogether(); bindTogether(view); }
 }
@@ -595,6 +635,7 @@ function recCard(pick, i, personIds) {
         ${m.providers.link ? `<a class="link small" href="${m.providers.link}" target="_blank" rel="noopener">Where to watch</a>` : ''}
       </div>
       <div class="fb" data-pick="${i}">
+        <button class="save ${personIds.every((pid) => isSaved(pid, m.id)) ? 'on' : ''}" data-save aria-label="Watch later">${personIds.every((pid) => isSaved(pid, m.id)) ? '✓ Saved' : '+ Watch later'}</button>
         <button class="${fbState > 0 ? 'on' : ''}" data-v="1" aria-label="More like this">👍</button>
         <button class="${fbState < 0 ? 'on' : ''}" data-v="-1" aria-label="Not for me">👎</button>
         <button class="${fbState === 2 ? 'on' : ''}" data-v="2" aria-label="Seen it and loved it">Seen, loved it</button>
@@ -618,6 +659,12 @@ function bindRecs(root) {
   root.onclick = async (e) => {
     if (e.target.closest('[data-more]') && currentRecs) loadRecs(currentRecs.key, currentRecs.params, true);
     if (e.target.closest('[data-go]') && currentRecs) loadRecs(currentRecs.key, currentRecs.params);
+    const saveBtn = e.target.closest('[data-save]');
+    if (saveBtn && currentRecs) {
+      const pick = state.recs[currentRecs.key].picks[Number(saveBtn.parentElement.dataset.pick)];
+      await toggleSaved(currentRecs.params.personIds, pick.movie, pick);
+      return;
+    }
     const fbBtn = e.target.closest('.fb button');
     if (fbBtn && currentRecs) {
       const pick = state.recs[currentRecs.key].picks[Number(fbBtn.parentElement.dataset.pick)];
@@ -626,6 +673,34 @@ function bindRecs(root) {
       else await giveFeedback(currentRecs.params.personIds, pick, v);
     }
     if (e.target.closest('#to-settings')) openSettings();
+  };
+}
+
+function bindDiscover(root, p) {
+  bindRecs(root);
+  const base = root.onclick;
+  root.onclick = async (e) => {
+    const dv = e.target.closest('[data-dv]');
+    if (dv) { state.discoverView = dv.dataset.dv; transition(render); return; }
+    const un = e.target.closest('[data-unsave]');
+    if (un) { const w = p.watchlist[un.dataset.unsave]; await toggleSaved([p.id], w); return; }
+    const wd = e.target.closest('[data-watched]');
+    if (wd) {
+      const w = p.watchlist[wd.dataset.watched];
+      if (!p.favorites.some((f) => f.id === w.id) && p.favorites.length < MAX_FAVS) await toggleFavorite(p, w);
+      await F.updateDoc(personRef(p.id), { [`watchlist.${w.id}`]: F.deleteField() });
+      delete p.watchlist[w.id];
+      toast('Added to favorites. Your fingerprint will learn from it.');
+      render();
+      return;
+    }
+    const sl = e.target.closest('[data-save-liked]');
+    if (sl) {
+      const f = p.feedback[sl.dataset.saveLiked];
+      await toggleSaved([p.id], { id: Number(sl.dataset.saveLiked), title: f.title, year: f.year, poster: f.poster });
+      return;
+    }
+    base(e);
   };
 }
 
@@ -643,13 +718,47 @@ async function addSeenFavorite(personIds, pick) {
 function viewDiscover(p) {
   const key = `discover:${p.id}`;
   currentRecs = { key, params: { personIds: [p.id] } };
-  if (!state.recs[key] && p.fingerprint && p.favorites.length >= MIN_FAVS) loadRecs(key, currentRecs.params);
+  const saved = Object.values(p.watchlist || {}).sort((a, b) => b.addedAt - a.addedAt);
+  const later = state.discoverView === 'later';
+  if (!later && !state.recs[key] && p.fingerprint && p.favorites.length >= MIN_FAVS) loadRecs(key, currentRecs.params);
   return `
   <section>
-    <header class="section-head"><h1>Picked for <em style="color:${p.color}">${esc(p.name)}</em></h1>
-    <p class="muted">${p.fingerprint ? esc(p.fingerprint.headline) : 'Add favorites on the Taste tab first.'}</p></header>
-    ${p.favorites.length < MIN_FAVS ? `<div class="empty">Pick ${MIN_FAVS} favorites on the <b>Taste</b> tab and your picks show up here.</div>` : recList(key, currentRecs.params, '')}
+    <header class="section-head reveal"><h1>${later ? `<em>Watch later</em>` : `Picked for <em>${esc(p.name)}</em>`}</h1>
+    <p class="muted">${later ? 'Everything you saved, with why it was picked.' : p.fingerprint ? esc(p.fingerprint.headline) : 'Add favorites on the Taste tab first.'}</p></header>
+    <div class="seg dv" id="dv">
+      <button class="${later ? '' : 'on'}" data-dv="picks">For you</button>
+      <button class="${later ? 'on' : ''}" data-dv="later">Watch later${saved.length ? ` <span class="count">${saved.length}</span>` : ''}</button>
+    </div>
+    ${later ? viewLater(p, saved) : p.favorites.length < MIN_FAVS ? `<div class="empty">Pick ${MIN_FAVS} favorites on the <b>Taste</b> tab and your picks show up here.</div>` : recList(key, currentRecs.params, '')}
   </section>`;
+}
+
+function viewLater(p, saved) {
+  const liked = Object.entries(p.feedback || {})
+    .filter(([id, f]) => f.v > 0 && !p.watchlist?.[id])
+    .map(([id, f]) => ({ id: Number(id), ...f }));
+  const card = (w, i) => `
+    <article class="later" style="animation-delay:${Math.min(i, 10) * 45}ms">
+      ${w.poster ? `<img src="${w.poster}" alt="${esc(w.title)}">` : '<span class="noimg"></span>'}
+      <div class="later-body">
+        <h3>${esc(w.title)} <small>${w.year ?? ''}${w.runtime ? ` · ${w.runtime} min` : ''}</small></h3>
+        ${w.why ? `<p class="why">${esc(w.why)}</p>` : ''}
+        <div class="where">${(w.where || []).map((pv) => `<img src="${pv.logo}" alt="${esc(pv.name)}" title="${esc(pv.name)}">`).join('')}
+          ${w.link ? `<a class="link small" href="${w.link}" target="_blank" rel="noopener">Where to watch</a>` : ''}</div>
+        <div class="fb">
+          <button data-watched="${w.id}">Watched, loved it</button>
+          <button data-unsave="${w.id}" aria-label="Remove">Remove</button>
+        </div>
+      </div>
+    </article>`;
+  return `
+    ${saved.length ? `<div class="later-list">${saved.map(card).join('')}</div>`
+      : `<div class="empty">Nothing saved yet. Tap <b>+ Watch later</b> on any pick.</div>`}
+    ${liked.length ? `<div class="label">You gave these a 👍</div>
+      <div class="liked-row">${liked.map((f) => `
+        <button class="liked" data-save-liked="${f.id}">
+          ${f.poster ? `<img src="${f.poster}" alt="">` : ''}<span>${esc(f.title)}</span><b>+ Save</b>
+        </button>`).join('')}</div>` : ''}`;
 }
 
 // Tonight mode

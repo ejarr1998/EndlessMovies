@@ -327,3 +327,20 @@ textarea { resize: vertical; }
 body.booting .nav { opacity: 0; }
 @media (min-width: 760px) { .view { padding-top: 22px; } .rec { grid-template-columns: 136px 1fr; } .rec-poster img { width: 136px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } ::view-transition-old(view), ::view-transition-new(view) { animation: none; } }
+
+/* Watch later */
+.seg.dv { margin: -4px 0 18px; }
+.seg .count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; margin-left: 4px; border-radius: 999px; background: var(--grad); color: #fff; font-size: 11px; font-weight: 700; }
+.fb .save { color: var(--ink); border-color: rgba(34, 211, 238, .35); }
+.fb .save.on { background: linear-gradient(120deg, rgba(34, 211, 238, .25), rgba(124, 92, 255, .25)); border-color: var(--cyan); color: #fff; box-shadow: 0 0 18px rgba(34, 211, 238, .35); transform: none; }
+.later-list { display: grid; gap: 12px; }
+.later { display: grid; grid-template-columns: 78px 1fr; gap: 14px; padding: 12px; border-radius: 20px; background: var(--glass); border: 1px solid var(--line); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); animation: card-in .5s var(--ease) both; }
+.later > img, .later > .noimg { width: 78px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 12px; background: var(--bg2); }
+.later h3 { font-size: 18px; }
+.later h3 small { font: 500 13px var(--sans); color: var(--muted); }
+.later .why { font-size: 14px; margin: 6px 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.liked-row { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: none; }
+.liked { flex: none; width: 104px; display: grid; gap: 6px; text-align: left; font-size: 12px; font-weight: 600; }
+.liked img { width: 104px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 12px; box-shadow: 0 0 0 1px var(--line); transition: transform .3s var(--spring); }
+.liked:hover img { transform: translateY(-3px); }
+.liked b { color: var(--cyan); font-size: 12px; }
