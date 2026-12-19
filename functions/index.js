@@ -227,11 +227,17 @@ exports.search = onCall({ secrets: [TMDB_KEY] }, async (req) => {
   requireUser(req);
   const q = String((req.data && req.data.q) || '').trim().slice(0, 80);
   if (q.length < 2) return { results: [] };
-  const res = await tmdb().get('/search/movie', { query: q, include_adult: false });
-  const results = (res.results || [])
-    .filter((m) => m.release_date && (m.vote_count || 0) > 15)
-    .sort((a, b) => (b.popularity || 0) - (a.popularity || 0))
-    .slice(0, 8)
+  const t = tmdb();
+  const [p1, p2] = await Promise.all([1, 2].map((page) => t.get('/search/movie', { query: q, include_adult: false, page }).catch(() => ({ results: [] }))));
+  const nq = normTitle(q);
+  // Exact title matches first ("Life" finds Life, not It's a Wonderful Life), then titles that start
+  // with the query, then everything else; popularity breaks ties within each group.
+  const rank = (m) => { const n = normTitle(m.title); return n === nq ? 0 : n.startsWith(nq) ? 1 : 2; };
+  const seen = new Set();
+  const results = [...(p1.results || []), ...(p2.results || [])]
+    .filter((m) => m.release_date && (m.vote_count || 0) > 15 && !seen.has(m.id) && seen.add(m.id))
+    .sort((a, b) => rank(a) - rank(b) || (b.popularity || 0) - (a.popularity || 0))
+    .slice(0, 10)
     .map(slim);
   return { results };
 });

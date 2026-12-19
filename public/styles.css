@@ -642,3 +642,5 @@ body.duel-full { overflow: hidden; }
 .duel-winners { display: flex; margin: 0 0 22px; padding-left: 12px; }
 .duel-winners img { width: 46px; aspect-ratio: 2 / 3; margin-left: -12px; border-radius: 8px; object-fit: cover; border: 2px solid var(--bg); box-shadow: 0 6px 16px rgba(0, 0, 0, .5); animation: duel-in .5s var(--spring) both; animation-delay: calc(var(--i) * 50ms); }
 .duel-again { display: flex; gap: 10px; margin-top: 16px; }
+/* While a search box has focus the keyboard is up: get the action bar out of the results. */
+#view:has(input[type=search]:focus) .go-bar, #view:has(input[type=search]:focus) .cta-bar { display: none; }
