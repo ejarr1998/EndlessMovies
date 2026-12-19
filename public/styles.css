@@ -907,3 +907,16 @@ a.btn:not(.ghost) { color: #07080f; }
 .res-new { display: inline-flex; align-items: center; gap: 4px; background: #fff; color: #07080f; border-color: #fff; }
 .res-new svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
 .b-head .res-new { min-height: 36px; }
+/* Keep the header and bottom nav still during page changes: only the page content animates,
+   and the nav's active marker slides to its new tab. */
+.top { view-transition-name: top; }
+.nav { view-transition-name: nav; }
+.nav .pill { view-transition-name: nav-pill; }
+::view-transition-old(top), ::view-transition-old(nav) { display: none; }
+::view-transition-new(top), ::view-transition-new(nav) { animation: none; }
+::view-transition-group(top), ::view-transition-group(nav) { animation: none; }
+::view-transition-group(nav-pill) { animation-duration: .35s; animation-timing-function: var(--spring); }
+::view-transition-old(nav-pill) { display: none; }
+::view-transition-new(nav-pill) { animation: none; }
+::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+.nav .pill { transition: none; } /* the slide is done by the view transition (nav-pill group) */
