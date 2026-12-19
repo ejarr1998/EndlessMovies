@@ -141,7 +141,14 @@ async function spendClaudeCall(uid, n = 1) {
 async function claude(uid, args) {
   await spendClaudeCall(uid);
   try {
-    return await askJSON(ANTHROPIC_API_KEY.value(), args);
+    const t0 = Date.now();
+    const out = await askJSON(ANTHROPIC_API_KEY.value(), args);
+    // Keep the last few calls' token counts on the account, to see where spend goes.
+    const u = askJSON.lastUsage || {};
+    const entry = { kind: args.kind || 'other', at: Date.now(), ms: Date.now() - t0, in: u.input_tokens || 0, out: u.output_tokens || 0, cacheRead: u.cache_read_input_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0 };
+    logger.info('claude usage', entry);
+    db.doc(`users/${uid}`).set({ claudeLog: FieldValue.arrayUnion(entry) }, { merge: true }).catch(() => {});
+    return out;
   } catch (err) {
     logger.error('Claude call failed', err);
     if (err instanceof HttpsError) throw err;
@@ -211,7 +218,7 @@ async function getAnalysis(uid, id) {
   try {
     const d = await getDetail(id);
     const { system, user } = P.analysisPrompt(d);
-    const analysis = await claude(uid, { system, user, schema: P.ANALYSIS_SCHEMA, effort: 'medium' });
+    const analysis = await claude(uid, { system, user, schema: P.ANALYSIS_SCHEMA, effort: 'medium', kind: 'analyze' });
     await ref.set({ analysis, analysisVersion: ANALYSIS_VERSION, analyzedAt: Date.now(), analyzingAt: 0, model: MODEL }, { merge: true });
     return { detail: d, analysis };
   } catch (err) {
@@ -247,7 +254,7 @@ async function buildFingerprint(uid, person) {
     pinned,
     removed: data.removedTraits || [],
   });
-  const fp = await claude(uid, { system, user, schema: P.FINGERPRINT_SCHEMA, effort: 'high' });
+  const fp = await claude(uid, { system, user, schema: P.FINGERPRINT_SCHEMA, effort: 'high', kind: 'fingerprint' });
 
   // Keep the user's pinned traits exactly as they edited them.
   const pinnedLabels = new Set(pinned.map((t) => t.label.toLowerCase()));
@@ -469,7 +476,7 @@ async function runRecommend(uid, { people, data, region, myServices, serviceName
     // Without taste, past picks would prime the model toward the old taste, so they are only filtered after.
     recentlyShown: data.useTaste === false ? [] : recentTitles,
   });
-  const { picks } = await claude(uid, { system, user, schema: P.RECS_SCHEMA, effort: 'medium' });
+  const { picks } = await claude(uid, { system, user, schema: P.RECS_SCHEMA, effort: 'medium', kind: 'recommend' });
 
   const verified = await mapLimit(picks, 6, async (pick) => {
     try {

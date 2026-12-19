@@ -25,6 +25,7 @@ async function askJSON(apiKey, { system, user, schema, effort = 'medium', maxTok
     system,
     messages: [{ role: 'user', content: user }],
   });
+  askJSON.lastUsage = res.usage || null;
   if (res.stop_reason === 'refusal') throw new Error('Claude declined this request.');
   if (res.stop_reason === 'max_tokens') throw new Error('Claude ran out of room; try again.');
   if (!res.parsed_output) throw new Error('Claude returned an unreadable answer.');
