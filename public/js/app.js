@@ -843,12 +843,12 @@ function posterTile(pick, i, personIds) {
 
 /** Posters already on this device, for the full-screen search animation. */
 function scanPosters(who) {
+  // Only the movies the search is actually built from: Tonight's reference picks, then favorites.
   const urls = [
+    ...(state.tab === 'tonight' ? (state.tonight.refs || []).map((r) => r.poster) : []),
     ...who.flatMap((p) => p.favorites.map((f) => f.poster)),
-    ...Object.values(starterCaches).flatMap((c) => c.items.map((m) => m.poster)),
-    ...Object.values(state.recs).flatMap((r) => (r.picks || []).map((pk) => pk.movie && pk.movie.poster)),
   ];
-  return [...new Set(urls.filter(Boolean))].slice(0, 40);
+  return [...new Set(urls.filter(Boolean))].slice(0, 20);
 }
 function recList(key, params, emptyText, { more = true, railTitle = 'More picks' } = {}) {
   const r = state.recs[key];

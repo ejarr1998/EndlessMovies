@@ -71,32 +71,34 @@ export function decoder(person, decoded, t0) {
 const SCAN_N = 20, SCAN_STEP = 1.4; // seconds per candidate
 const KEEP = new Set([2, 5, 9, 12, 16, 19]);
 export function matcher(people, t0, posters = []) {
-  const traits = people.flatMap((p) => (p.fingerprint?.traits || []).slice(0, people.length > 1 ? 3 : 5).map((t) => t.label)).filter(Boolean);
-  const words = traits.length ? traits : ['Pacing', 'Tone', 'Dialogue', 'Structure', 'Directing'];
+  // Honest by design: the posters are the movies the search is built from (your favorites and
+  // reference picks), read one at a time; what they yield is traits, not picks.
+  const traits = people.flatMap((p) => (p.fingerprint?.traits || []).slice(0, people.length > 1 ? 3 : 6).map((t) => t.label)).filter(Boolean);
+  const words = traits.length ? traits : ['Pacing', 'Tone', 'Dialogue', 'Structure', 'Directing', 'Stakes'];
   const pool = posters.filter(Boolean);
   const elapsed = (Date.now() - (t0 || Date.now())) / 1000;
-  let k = 0;
-  const cards = Array.from({ length: SCAN_N }, (_, i) => {
-    const keep = KEEP.has(i);
-    const slot = keep ? k++ : 0;
-    const src = pool.length ? pool[(i * 7) % pool.length] : '';
+  const cards = pool.length ? Array.from({ length: SCAN_N }, (_, i) => {
     const delay = (i * SCAN_STEP - elapsed) % (SCAN_N * SCAN_STEP);
-    return `<span class="sc-card ${keep ? 'keep' : 'drop'}" style="--d:${delay.toFixed(2)}s;--slot:${slot};--h:${(i * 47) % 360}">${src ? `<img src="${esc(src)}" alt="">` : ''}</span>`;
+    return `<span class="sc-card" style="--d:${delay.toFixed(2)}s"><img src="${esc(pool[i % pool.length])}" alt=""></span>`;
+  }).join('') : '';
+  const chips = [...KEEP].map((at, j) => {
+    const delay = (at * SCAN_STEP + 3.6 * SCAN_STEP / 5 - elapsed) % (SCAN_N * SCAN_STEP);
+    return `<span class="sc-chip" style="--d:${delay.toFixed(2)}s">${esc(words[j % words.length])}</span>`;
   }).join('');
   return `
   <div class="scan" role="status" aria-label="Finding your picks">
     <div class="sc-glow" aria-hidden="true"></div>
     <div class="sc-head">
-      <small>Matching on</small>
+      <small>${pool.length ? 'Reading what you love' : 'Matching on'}</small>
       <b class="sc-trait">${cycle(words, { ms: 2600, t0 })}</b>
     </div>
     <div class="sc-stage" aria-hidden="true" style="--dur:${SCAN_N * SCAN_STEP}s">
       <span class="sc-frame"><i></i><i></i><i></i><i></i><em></em></span>
       ${cards}
-      <span class="sc-tray">${Array.from({ length: KEEP.size }, () => '<i></i>').join('')}</span>
+      <span class="sc-tray">${chips}</span>
     </div>
     <div class="sc-foot">
-      <p class="dec-status">${cycle(['Looking past genre', 'Matching on craft', 'Ranging across decades', 'Checking each pick is real', 'Locking in your picks'], { ms: 7000, t0, once: true })}</p>
+      <p class="dec-status">${cycle([pool.length ? 'Reading your favorites' : 'Reading your mood', 'Looking past genre', 'Searching every decade', 'Checking each pick is real', 'Almost there'], { ms: 7000, t0, once: true })}</p>
       <button class="link" data-scanhide>Keep browsing</button>
     </div>
   </div>
