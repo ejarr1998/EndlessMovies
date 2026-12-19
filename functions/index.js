@@ -466,7 +466,7 @@ async function runRecommend(uid, { people, data, region, myServices, serviceName
   for (const t of (Array.isArray(data.excludeTitles) ? data.excludeTitles : []).slice(0, 60)) excludeTitles.push(String(t).slice(0, 80));
 
   const minYear = includeClassics ? null : MIN_YEAR;
-  const count = tonight ? 14 : 13; // 10 are shown; the rest cover picks that fail verification or were shown recently
+  const count = tonight ? 16 : 15; // 10 are shown; the rest cover picks that fail verification or were shown recently
   const { system, user } = P.recommendPrompt({
     nudity, englishOnly, people, count, moods, genres, themes, refs, duel, eras, discovery, maxRuntime,
     minYear: eras.includes('classic') ? null : minYear,
