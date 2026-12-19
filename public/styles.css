@@ -878,3 +878,11 @@ a.btn:not(.ghost) { color: #07080f; }
 .rh-acts { display: flex; gap: 16px; }
 .rail-head h3 span { margin-left: 6px; font: 500 13px var(--sans); color: var(--muted); }
 .link.muted-link { color: var(--muted); }
+/* Watch later: poster grid, details in a sheet */
+.wl-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px 10px; margin-top: 4px; }
+@media (min-width: 560px) { .wl-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); } }
+.wl-tile { display: grid; gap: 6px; text-align: left; min-width: 0; animation: rise .45s var(--ease) both; animation-delay: calc(var(--i) * 35ms); }
+.wl-tile:active .tile-art { transform: scale(.97); }
+.wl-tile .tile-art { box-shadow: 0 10px 24px rgba(0, 0, 0, .45); transition: transform .15s; }
+.wl-tile .badge { left: auto; right: 6px; top: auto; bottom: 6px; background: rgba(5, 6, 11, .72); color: #fff; }
+.pk-fb.wl-fb { grid-template-columns: 1fr 1fr; } .pk-fb.wl-fb button { grid-column: auto; }

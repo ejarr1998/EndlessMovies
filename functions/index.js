@@ -371,9 +371,11 @@ exports.credits = onCall({ secrets: [TMDB_KEY] }, async (req) => {
   requireUser(req);
   const id = Number(req.data && req.data.id);
   if (!Number.isInteger(id) || id <= 0) throw new HttpsError('invalid-argument', 'Bad id.');
-  const res = await tmdb().get(`/movie/${id}/credits`);
+  const m = await tmdb().get(`/movie/${id}`, { append_to_response: 'credits' });
+  const res = m.credits || {};
+  const extra = { backdrop: m.backdrop_path ? `https://image.tmdb.org/t/p/w1280${m.backdrop_path}` : null, overview: m.overview || '', genres: (m.genres || []).map((g) => g.name), runtime: m.runtime || null };
   const cast = (res.cast || []).slice(0, 8).map((c) => ({ name: c.name, role: c.character || '', photo: c.profile_path ? `https://image.tmdb.org/t/p/w185${c.profile_path}` : null }));
-  return { cast };
+  return { cast, ...extra };
 });
 
 exports.providers = onCall({ secrets: [TMDB_KEY] }, async (req) => {

@@ -275,7 +275,7 @@ function watchEntry(m, pick = {}) {
   return {
     id: m.id, title: m.title, year: m.year ?? null, poster: m.poster ?? null, runtime: m.runtime ?? null,
     why: pick.why || '', matched: pick.matched || [], cast: (m.cast || []).slice(0, 3),
-    director: m.directors?.[0] || null, ratings: m.ratings || null, rating: m.rating ?? null, imdbId: m.imdbId || null, addedAt: Date.now(),
+    director: m.directors?.[0] || null, ratings: m.ratings || null, rating: m.rating ?? null, imdbId: m.imdbId || null, backdrop: m.backdrop || null, overview: m.overview || '', genres: (m.genres || []).slice(0, 2), castPeople: m.castPeople || null, addedAt: Date.now(),
   };
 }
 
@@ -902,6 +902,14 @@ function recList(key, params, emptyText, { more = true, railTitle = 'More picks'
 }
 
 /** Full details for one pick, in a tall sheet. */
+function castBlock(m) {
+  return `${m.castPeople?.length ? `<div class="pk-blk"><h3>Cast</h3><div class="cast-rail">${m.castPeople.map((c) => `
+      <a class="person" href="https://www.google.com/search?q=${encodeURIComponent(c.name)}" target="_blank" rel="noopener">
+        <span class="ph">${c.photo ? `<img src="${c.photo}" alt="" loading="lazy">` : `<i>${esc(c.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join(''))}</i>`}</span>
+        <b>${esc(c.name)}</b>${c.role ? `<small>${esc(c.role)}</small>` : ''}
+      </a>`).join('')}</div>${m.directors?.[0] ? `<p class="pk-cast"><span>Directed by ${esc(m.directors[0])}</span></p>` : ''}</div>`
+    : m.cast?.length || m.directors?.length ? `<div class="pk-blk"><h3>Cast</h3><p class="pk-cast">${(m.cast || []).slice(0, 4).map(esc).join(', ')}${m.directors?.[0] ? `<br><span>Directed by ${esc(m.directors[0])}</span>` : ''}</p></div>` : ''}`;
+}
 function openPick(key, i) {
   const r = state.recs[key];
   const pick = r?.picks[i];
@@ -922,12 +930,7 @@ function openPick(key, i) {
     <div class="pk-blk"><h3>Why you</h3><p>${esc(pick.why)}</p>
       ${pick.for_each?.length ? `<ul class="for-each">${pick.for_each.map((x) => `<li style="--c:${nameColor(x.person)}"><b>${esc(x.person)}:</b> ${esc(x.reason)}</li>`).join('')}</ul>` : ''}</div>
     ${pick.matched?.length ? `<div class="pk-blk"><h3>Your traits in it</h3><div class="pk-traits">${pick.matched.map((t) => `<span>${esc(t)}</span>`).join('')}</div></div>` : ''}
-    ${m.castPeople?.length ? `<div class="pk-blk"><h3>Cast</h3><div class="cast-rail">${m.castPeople.map((c) => `
-      <a class="person" href="https://www.google.com/search?q=${encodeURIComponent(c.name)}" target="_blank" rel="noopener">
-        <span class="ph">${c.photo ? `<img src="${c.photo}" alt="" loading="lazy">` : `<i>${esc(c.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join(''))}</i>`}</span>
-        <b>${esc(c.name)}</b>${c.role ? `<small>${esc(c.role)}</small>` : ''}
-      </a>`).join('')}</div>${m.directors?.[0] ? `<p class="pk-cast"><span>Directed by ${esc(m.directors[0])}</span></p>` : ''}</div>`
-    : m.cast?.length || m.directors?.length ? `<div class="pk-blk"><h3>Cast</h3><p class="pk-cast">${(m.cast || []).slice(0, 4).map(esc).join(', ')}${m.directors?.[0] ? `<br><span>Directed by ${esc(m.directors[0])}</span>` : ''}</p></div>` : ''}
+    ${castBlock(m)}
     ${m.overview ? `<div class="pk-blk"><h3>The story</h3><p class="pk-ov">${esc(m.overview)}</p></div>` : ''}
     <div class="pk-fb">
       <button class="${fb > 0 ? 'on' : ''}" data-pfb="1">${I.up(fb > 0)}More like this</button>
@@ -981,6 +984,8 @@ function bindDiscover(root, p) {
   root.onclick = async (e) => {
     const dv = e.target.closest('[data-dv]');
     if (dv) { state.discoverView = dv.dataset.dv; transition(render); return; }
+    const wl = e.target.closest('[data-wl]');
+    if (wl) { openLater(p, wl.dataset.wl); return; }
     const un = e.target.closest('[data-unsave]');
     if (un) { const w = p.watchlist[un.dataset.unsave]; await toggleSaved([p.id], w); return; }
     const wd = e.target.closest('[data-watched]');
@@ -1023,7 +1028,7 @@ function viewDiscover(p) {
   return `
   <section>
     <header class="section-head reveal"><h1>${later ? `<em>Watch later</em>` : `Picked for <em>${esc(p.name)}</em>`}</h1>
-    <p>${later ? 'Saved picks, with why they fit.' : p.fingerprint ? esc(p.fingerprint.tagline || p.fingerprint.headline) : 'Pick favorites on Taste first.'}</p></header>
+    <p>${later ? (saved.length ? `${saved.length} saved. Tap one for details.` : 'Save picks to watch later.') : p.fingerprint ? esc(p.fingerprint.tagline || p.fingerprint.headline) : 'Pick favorites on Taste first.'}</p></header>
     <div class="seg dv" id="dv">
       <button class="${later ? '' : 'on'}" data-dv="picks">For you</button>
       <button class="${later ? 'on' : ''}" data-dv="later">Watch later${saved.length ? ` <span class="count">${saved.length}</span>` : ''}</button>
@@ -1036,30 +1041,62 @@ function viewLater(p, saved) {
   const liked = Object.entries(p.feedback || {})
     .filter(([id, f]) => f.v > 0 && !p.watchlist?.[id])
     .map(([id, f]) => ({ id: Number(id), ...f }));
-  const card = (w, i) => `
-    <article class="later" style="animation-delay:${Math.min(i, 10) * 45}ms">
-      ${w.poster ? `<img src="${w.poster}" alt="${esc(w.title)}">` : '<span class="noimg"></span>'}
-      <div class="later-body">
-        <h3>${esc(w.title)} <small>${w.year ?? ''}${w.runtime ? ` · ${w.runtime} min` : ''}</small></h3>
-        ${scores({ ratings: w.ratings, rating: w.rating })}
-        ${w.why ? `<p class="why">${esc(w.why)}</p>` : ''}
-        ${w.cast?.length ? `<p class="cast"><span>Starring</span> ${w.cast.map(esc).join(', ')}</p>` : ''}
-        <div class="fb">
-          <a class="q-inline stremio" href="${stremioUrl(w)}">${S_ICON} Stremio</a>
-          <a class="q-inline" href="${googleUrl(w)}" target="_blank" rel="noopener">${G_ICON}</a>
-          <button data-watched="${w.id}">${I.heart(false)}Loved it</button>
-          <button data-unsave="${w.id}" aria-label="Remove">Remove</button>
-        </div>
-      </div>
-    </article>`;
+  const tile = (w, i) => `
+    <button class="wl-tile" data-wl="${w.id}" style="--i:${Math.min(i, 12)}">
+      <span class="tile-art">${w.poster ? `<img src="${w.poster}" alt="" loading="lazy">` : `<span class="noimg">${esc(w.title)}</span>`}${w.runtime ? `<span class="badge">${fmtRuntime(w.runtime)}</span>` : ''}</span>
+      <span class="tile-t">${esc(w.title)}</span><span class="tile-m">${w.year ?? ''}</span>
+    </button>`;
   return `
-    ${saved.length ? `<div class="later-list">${saved.map(card).join('')}</div>`
-      : `<div class="empty">Nothing saved yet. Tap <b>+ Watch later</b> on any pick.</div>`}
-    ${liked.length ? `<div class="label">You gave these a 👍</div>
-      <div class="liked-row">${liked.map((f) => `
-        <button class="liked" data-save-liked="${f.id}">
-          ${f.poster ? `<img src="${f.poster}" alt="">` : ''}<span>${esc(f.title)}</span><b>+ Save</b>
+    ${saved.length ? `<div class="wl-grid">${saved.map(tile).join('')}</div>`
+      : `<div class="empty">Nothing saved yet. Tap <b>Save</b> on any pick.</div>`}
+    ${liked.length ? `<div class="rail-head"><h3>You liked these</h3><span>Tap to save</span></div>
+      <div class="rail">${liked.map((f) => `
+        <button class="tile" data-save-liked="${f.id}">
+          <span class="tile-art">${f.poster ? `<img src="${f.poster}" alt="" loading="lazy">` : ''}<span class="badge">+ Save</span></span>
+          <span class="tile-t">${esc(f.title)}</span>
         </button>`).join('')}</div>` : ''}`;
+}
+
+async function markWatched(p, w) {
+  if (!p.favorites.some((f) => f.id === w.id) && p.favorites.length < MAX_FAVS) await toggleFavorite(p, w);
+  await F.updateDoc(personRef(p.id), { [`watchlist.${w.id}`]: F.deleteField() });
+  delete p.watchlist[w.id];
+  toast('Added to favorites. Your taste will learn from it.');
+  render();
+}
+
+function openLater(p, id) {
+  const w = p.watchlist?.[id];
+  if (!w) return;
+  const draw = (root) => {
+    root.innerHTML = `
+    <div class="pk-bd" style="background-image:url('${w.backdrop || w.poster || ''}')"><button class="pk-x" data-close aria-label="Close">${icon('<path d="M6 6l12 12M18 6 6 18"/>')}</button></div>
+    <div class="pk-hd">${w.poster ? `<img src="${w.poster}" alt="">` : ''}<div><h2>${esc(w.title)}</h2><div class="pk-meta">${pickMeta(w)}</div></div></div>
+    <div class="pk-acts">
+      <a class="btn" href="${stremioUrl(w)}">${S_ICON}Stremio</a>
+      <a class="btn ghost" href="${googleUrl(w)}" target="_blank" rel="noopener">${G_ICON}Google</a>
+    </div>
+    ${w.why ? `<div class="pk-blk"><h3>Why you saved it</h3><p>${esc(w.why)}</p></div>` : ''}
+    ${w.matched?.length ? `<div class="pk-blk"><h3>Your traits in it</h3><div class="pk-traits">${w.matched.map((t) => `<span>${esc(t)}</span>`).join('')}</div></div>` : ''}
+    ${castBlock({ ...w, directors: w.director ? [w.director] : [] })}
+    ${w.overview ? `<div class="pk-blk"><h3>The story</h3><p class="pk-ov">${esc(w.overview)}</p></div>` : ''}
+    <div class="pk-fb wl-fb">
+      <button data-lwatched>${I.heart(false)}Watched it, loved it</button>
+      <button data-lremove>Remove from list</button>
+    </div>`;
+    $('[data-lwatched]', root).onclick = async () => { closeSheet(); await markWatched(p, w); };
+    $('[data-lremove]', root).onclick = async () => { closeSheet(); await toggleSaved([p.id], w); };
+  };
+  openSheet('', draw, 'pick');
+  // Older saves lack the backdrop, story and headshots: fetch once and keep them on the entry.
+  if (!w.castPeople || !w.backdrop) {
+    call('credits', { id: w.id }, 20000).then(async (res) => {
+      Object.assign(w, { castPeople: res.cast || [], backdrop: res.backdrop || w.backdrop || null, overview: w.overview || res.overview || '', genres: w.genres?.length ? w.genres : (res.genres || []).slice(0, 2), runtime: w.runtime || res.runtime || null });
+      const body = $('#sheet-body');
+      if (!$('#sheet').hidden && body.querySelector('.pk-hd h2')?.textContent === w.title) draw(body);
+      await F.updateDoc(personRef(p.id), { [`watchlist.${w.id}`]: w }).catch(() => {});
+    }).catch(() => {});
+  }
 }
 
 // Shared pickers (Tonight and live Together)
