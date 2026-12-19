@@ -53,6 +53,8 @@ const THEMES = [
   ['revenge', 'Revenge', 'Story shape'], ['underdog', 'Underdog rising', 'Story shape'], ['outofwater', 'Fish out of water', 'Story shape'], ['trapped', 'Trapped together', 'Story shape'], ['catmouse', 'Cat and mouse', 'Story shape'],
   ['bromance', 'Bromance', 'People'], ['duo', 'Unlikely duo', 'People'], ['family', 'Found family', 'People'], ['mentor', 'Mentor and rookie', 'People'], ['genius', 'Genius at work', 'People'],
   ['bleak', 'Unhappy ending', 'How it leaves you'], ['bittersweet', 'Bittersweet', 'How it leaves you'], ['twist', 'Twist you didn\u2019t see', 'How it leaves you'], ['feelgood', 'Feel-good guaranteed', 'How it leaves you'], ['think', 'Makes you think', 'How it leaves you'],
+  ['idiots', 'Lovable idiots', 'Comedy'], ['raunchy', 'Raunchy and loud', 'Comedy'], ['deadpan', 'Deadpan and dry', 'Comedy'], ['cringe', 'Cringe comedy', 'Comedy'], ['spoof', 'Spoof', 'Comedy'],
+  ['workplace', 'Workplace chaos', 'Comedy'], ['darkcomedy', 'Dark comedy', 'Comedy'], ['actioncomedy', 'Action comedy', 'Comedy'], ['romcom', 'Rom-com with bite', 'Comedy'], ['quotable', 'Endlessly quotable', 'Comedy'],
 ];
 const THEME_GROUPS = [...new Set(THEMES.map((t) => t[2]))];
 const themeLabel = (k) => (THEMES.find(([x]) => x === k) || [, k])[1];

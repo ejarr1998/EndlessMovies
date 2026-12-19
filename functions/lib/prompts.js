@@ -121,6 +121,16 @@ const THEMES = {
   twist: 'Twist you didn\'t see: a reveal that changes everything you watched',
   feelgood: 'Feel-good guaranteed: you walk away happy',
   think: 'Makes you think: big questions that stay with you after',
+  idiots: 'Lovable idiots: dim but big-hearted characters you root for anyway (like Dumb and Dumber, Step Brothers)',
+  raunchy: 'Raunchy and loud: crude, outrageous, go-for-broke comedy (like Superbad, The Hangover)',
+  deadpan: 'Deadpan and dry: understated, straight-faced humor (like The Grand Budapest Hotel, Napoleon Dynamite)',
+  cringe: 'Cringe comedy: excruciatingly awkward situations you watch through your fingers (like Meet the Parents, Borat)',
+  spoof: 'Spoof: parody of a genre or famous movies (like Airplane!, Hot Fuzz, Galaxy Quest)',
+  workplace: 'Workplace chaos: comedy set around a job and coworkers (like Office Space, Horrible Bosses)',
+  darkcomedy: 'Dark comedy: laughs from grim, twisted or morbid material (like In Bruges, Fargo)',
+  actioncomedy: 'Action comedy: real action and real jokes (like The Nice Guys, Rush Hour, 21 Jump Street)',
+  romcom: 'Rom-com with bite: a romantic comedy that is actually sharp and funny (like When Harry Met Sally, Crazy, Stupid, Love)',
+  quotable: 'Endlessly quotable: lines people still repeat years later (like Anchorman, The Big Lebowski, Mean Girls)',
 };
 
 const MOODS = {

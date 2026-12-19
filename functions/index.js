@@ -50,6 +50,16 @@ const THEME_KEYWORDS = {
   twist: ['plot twist', 'twist ending'],
   feelgood: ['feel good'],
   think: ['philosophy', 'existentialism'],
+  idiots: ['stupidity', 'idiot'],
+  raunchy: ['raunchy', 'gross out comedy', 'sex comedy'],
+  deadpan: ['deadpan'],
+  cringe: ['awkwardness', 'cringe comedy', 'embarrassment'],
+  spoof: ['spoof', 'parody'],
+  workplace: ['workplace', 'office'],
+  darkcomedy: ['dark comedy', 'black comedy'],
+  actioncomedy: ['action comedy', 'buddy cop'],
+  romcom: ['romantic comedy'],
+  quotable: ['cult film', 'cult classic'],
 };
 const themeIdCache = {};
 async function themeKeywordIds(t, key) {
