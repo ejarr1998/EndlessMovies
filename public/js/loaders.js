@@ -86,7 +86,7 @@ export function matcher(people, t0, posters = []) {
     return `<span class="sc-chip" style="--d:${delay.toFixed(2)}s">${esc(words[j % words.length])}</span>`;
   }).join('');
   return `
-  <div class="scan" role="status" aria-label="Finding your picks">
+  <div class="scan" role="status" aria-label="Finding your picks" style="--dur:${SCAN_N * SCAN_STEP}s">
     <div class="sc-glow" aria-hidden="true"></div>
     <div class="sc-head">
       <small>${pool.length ? 'Reading what you love' : 'Matching on'}</small>
@@ -95,9 +95,9 @@ export function matcher(people, t0, posters = []) {
     <div class="sc-stage" aria-hidden="true" style="--dur:${SCAN_N * SCAN_STEP}s">
       <span class="sc-frame"><i></i><i></i><i></i><i></i><em></em></span>
       ${cards}
-      <span class="sc-tray">${chips}</span>
     </div>
     <div class="sc-foot">
+      <span class="sc-tray" aria-hidden="true">${chips}</span>
       <p class="dec-status">${cycle([pool.length ? 'Reading your favorites' : 'Reading your mood', 'Looking past genre', 'Searching every decade', 'Checking each pick is real', 'Almost there'], { ms: 7000, t0, once: true })}</p>
       <div class="sc-btns"><button class="btn ghost" data-cancelrecs>Cancel</button><button class="link" data-scanhide>Keep browsing</button></div>
     </div>

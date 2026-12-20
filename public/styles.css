@@ -937,3 +937,7 @@ p.center { text-align: center; margin-top: 10px; }
 .signin-card small { font-size: 13px; color: var(--muted); }
 .signin-card .btn { min-height: 40px; padding: 0 14px; flex: none; }
 .signin-card .x { position: absolute; top: 6px; right: 8px; width: 28px; height: 28px; color: var(--muted); font-size: 18px; }
+/* Trait chips sit in the footer flow (not over it), capped at two rows, so nothing covers Cancel */
+.sc-foot { z-index: 6; }
+.sc-foot .sc-tray { position: static; transform: none; width: 100%; max-width: 380px; max-height: 66px; overflow: hidden; display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-start; gap: 6px; margin-bottom: 10px; }
+.sc-frame, .sc-card { top: 40%; }
